@@ -20,6 +20,10 @@ const FRAME_TIME := 0.08 # per swing or putt frame
 const WALK_FRAME_TIME := 0.12
 const IMPACT_FRAME := {"swing": 4, "putt": 3}
 const THINK_TIME := 2.5
+## Walking cost per terrain (T order: rough, fairway, green, sand, water, trees, path).
+## Golfers prefer cart paths, keep off greens and sand, and never wade through water.
+## 0 = can't walk there. GUESS
+const WALK_COST := [1.2, 1.0, 2.5, 3.0, 0.0, 2.0, 0.4]
 
 signal finished
 
@@ -30,6 +34,7 @@ var time := 0.0
 var running := false
 var actors: Array = []
 var end_time := 0.0
+var _astar: AStarGrid2D
 
 
 func setup(v, o) -> void:
@@ -42,6 +47,7 @@ func start(report: Dictionary, course) -> void:
 	actors.clear()
 	time = 0.0
 	end_time = 0.0
+	_build_paths(course)
 	# For each hole, when the previous golfer played their second shot there.
 	var hole_clear := {}
 	var k := 0
@@ -135,13 +141,49 @@ func _seg(actor: Dictionary, t0: float, t1: float, anim: String, a: Vector2, b: 
 	actor.segs.append({"t0": t0, "t1": t1, "anim": anim, "a": a, "b": b, "face": face, "thought": thought})
 
 
+func _build_paths(course) -> void:
+	_astar = AStarGrid2D.new()
+	_astar.region = Rect2i(0, 0, course.W, course.H)
+	_astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	_astar.update()
+	for y in course.H:
+		for x in course.W:
+			var c := Vector2i(x, y)
+			var cost: float = WALK_COST[course.get_cell(c)]
+			if cost <= 0.0 or course.building_at(c) != -1:
+				_astar.set_point_solid(c, true)
+			else:
+				_astar.set_point_weight_scale(c, cost)
+
+
+## Walks from a to b along the cheapest route (paths, around water and buildings).
 func _walk(actor: Dictionary, a: Vector2, b: Vector2, t: float) -> float:
 	var d := a.distance_to(b)
 	if d < 0.2:
 		return t
-	var dur := d / WALK_SPEED
-	_seg(actor, t, t + dur, "walk", a, b, b - a)
-	return t + dur
+	var points: Array = [a]
+	var ca := Vector2i(floori(a.x), floori(a.y))
+	var cb := Vector2i(floori(b.x), floori(b.y))
+	if d > 2.0 and _astar != null and _astar.is_in_boundsv(ca) and _astar.is_in_boundsv(cb) \
+			and not _astar.is_point_solid(ca) and not _astar.is_point_solid(cb):
+		var cells: Array = _astar.get_id_path(ca, cb)
+		# Keep only the corners of the route, at cell centres.
+		var last_dir := Vector2i.ZERO
+		for i in range(1, cells.size() - 1):
+			var step: Vector2i = cells[i + 1] - cells[i]
+			if step != last_dir:
+				points.append(Vector2(cells[i]) + Vector2(0.5, 0.5))
+				last_dir = step
+	points.append(b)
+	for i in points.size() - 1:
+		var p: Vector2 = points[i]
+		var q: Vector2 = points[i + 1]
+		var dur := p.distance_to(q) / WALK_SPEED
+		if dur <= 0.0:
+			continue
+		_seg(actor, t, t + dur, "walk", p, q, q - p)
+		t += dur
+	return t
 
 
 func _process(delta: float) -> void:
