@@ -45,6 +45,7 @@ var crowd: Node2D
 ## The report of the day being replayed, shown when the replay ends.
 var pending_report: Dictionary = {}
 var day_controls: HBoxContainer
+var camera_tween: Tween
 var camera: Camera2D
 var rng := RandomNumberGenerator.new()
 
@@ -72,6 +73,7 @@ var log_label: RichTextLabel
 var skill_label: Label
 var scorecard: PanelContainer
 var money_label: Label
+var fee_box: SpinBox
 var day_report: AcceptDialog
 
 
@@ -206,6 +208,7 @@ func _build_ui() -> void:
 	fee_label.tooltip_text = "Green fee per hole"
 	club_row.add_child(fee_label)
 	var fee := SpinBox.new()
+	fee_box = fee
 	fee.min_value = 0
 	fee.max_value = 100
 	fee.value = club.green_fee_per_hole
@@ -214,6 +217,10 @@ func _build_ui() -> void:
 	fee.value_changed.connect(func(v: float) -> void:
 		club.green_fee_per_hole = int(v)
 		_update_money())
+	# Enter applies the typed fee and hands the keyboard back to the game.
+	fee.get_line_edit().text_submitted.connect(func(_t: String) -> void:
+		fee.apply()
+		fee.get_line_edit().release_focus())
 	club_row.add_child(fee)
 	club_row.add_child(VSeparator.new())
 	_add_button(club_row, "Open for a day", _on_open_day)
@@ -342,8 +349,8 @@ func _update_money() -> void:
 	if money_label == null:
 		return
 	var cost_note := "  (sandbox: building is free)" if sandbox else ""
-	money_label.text = "$%s   %s %.1f stars   Day %d%s" % [
-		DayReport._money(club.money), DayReport.stars(club.reputation), club.reputation, club.day, cost_note]
+	money_label.text = "%s   %s %.1f stars   Day %d%s" % [
+		DayReport.money_text(club.money), DayReport.stars(club.reputation), club.reputation, club.day, cost_note]
 
 
 func _log(text: String) -> void:
@@ -354,9 +361,16 @@ func _log(text: String) -> void:
 
 func _rotate(dir: int) -> void:
 	# Keep the tile at the centre of the screen in the centre after turning.
-	var center_tile: Vector2 = view.screen_to_tile(camera.position)
-	view.rotation_steps += dir
-	camera.position = view.tile_to_screen(center_tile)
+	var moving := camera_tween != null and camera_tween.is_valid() and camera_tween.is_running()
+	if moving:
+		# A focus move was under way: redo it for the new view instead.
+		camera_tween.kill()
+		view.rotation_steps += dir
+		_focus_hole(course.current, false)
+	else:
+		var center_tile: Vector2 = view.screen_to_tile(camera.position)
+		view.rotation_steps += dir
+		camera.position = view.tile_to_screen(center_tile)
 	overlay.queue_redraw()
 
 
@@ -377,8 +391,11 @@ func _focus_hole(i: int, smooth: bool = true) -> void:
 	# Offset so the hole sits in the middle of the free area, not under the side panel.
 	var screen_mid := get_viewport_rect().size * 0.5
 	target -= (VIEW_FREE.get_center() - screen_mid) / zoom
+	if camera_tween != null and camera_tween.is_valid():
+		camera_tween.kill()
 	if smooth:
 		var tw := create_tween().set_parallel()
+		camera_tween = tw
 		tw.tween_property(camera, "position", target, 0.6).set_trans(Tween.TRANS_SINE)
 		tw.tween_property(camera, "zoom", Vector2(zoom, zoom), 0.6).set_trans(Tween.TRANS_SINE)
 		await tw.finished
@@ -399,10 +416,10 @@ func _change_hole(dir: int) -> void:
 func _on_add_hole() -> void:
 	if busy:
 		return
-	_push_undo()
 	if course.hole_count() >= CourseData.MAX_HOLES:
 		_log("[color=orange]A course can have at most %d holes.[/color]" % CourseData.MAX_HOLES)
 		return
+	_push_undo()
 	course.add_hole()
 	_select_tool(TOOL_TEE)
 	_log("Hole %d added. Place its tee, then its cup on a green." % (course.current + 1))
@@ -419,6 +436,8 @@ func _on_remove_hole() -> void:
 # --- Input -------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	if get_viewport().gui_get_focus_owner() is LineEdit:
+		return # typing a fee, not panning
 	var move := Vector2.ZERO
 	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
 		move.x -= 1
@@ -454,6 +473,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if mb.pressed:
+			# Clicking the map takes keyboard focus away from the fee box.
+			if fee_box.get_line_edit().has_focus():
+				fee_box.apply()
+			get_viewport().gui_release_focus()
 		match mb.button_index:
 			MOUSE_BUTTON_WHEEL_UP:
 				if mb.pressed:
@@ -507,7 +531,7 @@ func _place_building(cell: Vector2i) -> void:
 	if not sandbox and not club.try_spend(cost):
 		_log("[color=orange]A %s costs $%d.[/color]" % [Buildings.TYPES[build_type].name, cost])
 		return
-	course.add_building(build_type, cell, build_facing)
+	course.add_building(build_type, cell, build_facing, 0 if sandbox else cost)
 	_update_money()
 
 
@@ -516,8 +540,7 @@ func _remove_building_at(cell: Vector2i) -> void:
 	if i == -1:
 		return
 	var b: Dictionary = course.remove_building(i)
-	if not sandbox:
-		club.money += roundi(Buildings.TYPES[b.type].cost * Buildings.REFUND_SHARE)
+	club.money += roundi(b.get("paid", 0) * Buildings.REFUND_SHARE)
 	_update_money()
 
 
@@ -587,6 +610,9 @@ func _apply_at_mouse() -> void:
 		_paint_paid(cell, T.ROUGH)
 	elif current_tool < TOOL_TEE:
 		_paint_paid(cell, current_tool)
+	elif course.building_at(cell) != -1:
+		_log("[color=orange]Tees and cups can't go under a building.[/color]")
+		painting = false
 	elif current_tool == TOOL_TEE:
 		course.tee = cell
 		painting = false
@@ -626,10 +652,10 @@ func _on_save() -> void:
 func _on_load() -> void:
 	if busy:
 		return
-	var before := {"course": course.to_dict(), "money": club.money}
 	var err := _load_game()
 	if err == "":
-		undo_stack.append(before)
+		# A loaded game has its own money and day, so earlier edits can't be undone.
+		undo_stack.clear()
 		overlay.clear()
 		_log("Course loaded (%d holes)." % course.hole_count())
 		_focus_hole(0)
@@ -655,9 +681,12 @@ func _load_game() -> String:
 		return "save file is not valid JSON"
 	if not parsed.has("course"):
 		return course.from_dict(parsed)
+	if parsed.has("club") and int(parsed.club.get("version", 0)) != Club.SAVE_VERSION:
+		return "unknown club save version"
 	var err: String = course.from_dict(parsed.course)
 	if err == "" and parsed.has("club"):
 		err = club.from_dict(parsed.club)
+		fee_box.set_value_no_signal(club.green_fee_per_hole)
 	_update_money()
 	return err
 
@@ -667,6 +696,8 @@ func _on_open_day() -> void:
 		return
 	overlay.clear()
 	var report: Dictionary = club.simulate_day(course, rng, true)
+	# Undo can't reach back past a day: its money and reputation are spent.
+	undo_stack.clear()
 	if report.closed:
 		_update_money()
 		_log("[color=orange]Day %d: closed. %s[/color]" % [report.day, report.reason])

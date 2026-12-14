@@ -39,7 +39,7 @@ func show_report(r: Dictionary) -> void:
 		s += "Clubhouse, shop and food  [color=lightgreen]+$%s[/color]\n" % _money(r.shop_income)
 	s += "Upkeep  [color=salmon]-$%s[/color]\n" % _money(r.upkeep)
 	var col := "lightgreen" if r.profit >= 0 else "salmon"
-	s += "Profit  [color=%s]%s$%s[/color]   Balance $%s\n" % [col, "+" if r.profit >= 0 else "-", _money(absi(r.profit)), _money(r.money)]
+	s += "Profit  [color=%s]%s$%s[/color]   Balance %s\n" % [col, "+" if r.profit >= 0 else "-", _money(absi(r.profit)), money_text(r.money)]
 	s += "Reputation: %s (%.1f stars)\n\n" % [stars(r.reputation), r.reputation]
 
 	if not r.hole_stats.is_empty():
@@ -87,3 +87,8 @@ static func _money(v: int) -> String:
 		out = "," + s.right(3) + out
 		s = s.left(s.length() - 3)
 	return s + out
+
+
+## "$1,234" or "-$1,234".
+static func money_text(v: int) -> String:
+	return ("-$" if v < 0 else "$") + _money(v)

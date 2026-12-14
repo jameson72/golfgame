@@ -121,6 +121,12 @@ func _full_shot(course, pos: Vector2, cup: Vector2, lie: int, on_tee: bool, rng:
 		shot.yards = roundi(pos.distance_to(land) * course.YARDS_PER_TILE)
 		shot.tree_hit = true
 
+	# A ball can't stay on a building: it drops just in front of it, towards the golfer.
+	if _in_building(course, land):
+		land = _out_of_building(course, land, pos)
+		shot.land = land
+		shot.rest = land
+
 	var land_lie: int = course.play_at(land)
 	if land_lie == -1:
 		shot.penalty = 1
@@ -141,7 +147,7 @@ func _full_shot(course, pos: Vector2, cup: Vector2, lie: int, on_tee: bool, rng:
 	while travelled < roll:
 		var nxt := rest + dir * minf(step, roll - travelled)
 		var t: int = course.play_at(nxt)
-		if t == -1 or t == T.WATER:
+		if t == -1 or t == T.WATER or _in_building(course, nxt):
 			break
 		rest = nxt
 		travelled += step
@@ -217,6 +223,23 @@ func _tree_hit(course, from: Vector2, to: Vector2) -> Vector2:
 	return Vector2(-1, -1)
 
 
+func _in_building(course, p: Vector2) -> bool:
+	return course.building_at(Vector2i(floori(p.x), floori(p.y))) != -1
+
+
+## Walks back from p towards from until outside any building.
+func _out_of_building(course, p: Vector2, from: Vector2) -> Vector2:
+	var back := (from - p).normalized()
+	if back == Vector2.ZERO:
+		back = Vector2(0, 1)
+	var q := p
+	for i in 80:
+		if not _in_building(course, q) and course.play_at(q) != -1:
+			return q
+		q += back * 0.25
+	return from
+
+
 func _avoid_at(course, p: Vector2) -> float:
 	var t: int = course.play_at(p)
 	if t == -1:
@@ -226,15 +249,24 @@ func _avoid_at(course, p: Vector2) -> float:
 
 func _drop_from_water(course, land: Vector2, from: Vector2) -> Vector2:
 	var back := (from - land).normalized()
+	if back == Vector2.ZERO:
+		# Nowhere to walk back to (e.g. a tee in water): look outward for dry land.
+		for r in range(1, 40):
+			for k in 16:
+				var q := land + Vector2.from_angle(TAU * k / 16.0) * r * 0.5
+				var tq: int = course.play_at(q)
+				if tq != T.WATER and tq != -1 and not _in_building(course, q):
+					return q
+		return from
 	var p := land
 	for i in 200:
 		p += back * 0.25
 		var t: int = course.play_at(p)
-		if t != T.WATER and t != -1:
+		if t != T.WATER and t != -1 and not _in_building(course, p):
 			# Step a little further onto dry ground, but only if that spot is dry too.
 			var q := p + back * 0.3
 			var tq: int = course.play_at(q)
-			if tq != T.WATER and tq != -1:
+			if tq != T.WATER and tq != -1 and not _in_building(course, q):
 				return q
 			return p
 	return from

@@ -102,7 +102,9 @@ func paint(center: Vector2i, t: int, radius: int) -> void:
 
 func paint_cells(cells: Array, t: int) -> void:
 	for c in cells:
-		set_cell(c, t)
+		# Ground under buildings stays as it was.
+		if building_at(c) == -1:
+			set_cell(c, t)
 	changed.emit()
 
 
@@ -147,10 +149,11 @@ func building_problem(type_id: String, origin: Vector2i, facing: int) -> String:
 	return ""
 
 
-func add_building(type_id: String, origin: Vector2i, facing: int) -> bool:
+## paid: what the player paid (0 in sandbox), so removing it refunds fairly.
+func add_building(type_id: String, origin: Vector2i, facing: int, paid: int = 0) -> bool:
 	if building_problem(type_id, origin, facing) != "":
 		return false
-	buildings.append({"type": type_id, "cell": origin, "facing": posmod(facing, 4)})
+	buildings.append({"type": type_id, "cell": origin, "facing": posmod(facing, 4), "paid": paid})
 	_reindex_buildings()
 	changed.emit()
 	return true
@@ -221,6 +224,10 @@ func hole_problem(i: int) -> String:
 		return "needs a tee and a cup"
 	if get_cell(holes[i].cup) != T.GREEN:
 		return "cup must sit on a green"
+	if get_cell(holes[i].tee) == T.WATER:
+		return "tee can't be in water"
+	if building_at(holes[i].tee) != -1 or building_at(holes[i].cup) != -1:
+		return "tee or cup is under a building"
 	return ""
 
 
@@ -255,7 +262,7 @@ func to_dict() -> Dictionary:
 		hs.append([h.tee.x, h.tee.y, h.cup.x, h.cup.y])
 	var bs: Array = []
 	for b in buildings:
-		bs.append([b.type, b.cell.x, b.cell.y, b.facing])
+		bs.append([b.type, b.cell.x, b.cell.y, b.facing, b.get("paid", 0)])
 	return {
 		"version": SAVE_VERSION, "w": W, "h": H,
 		"tiles": Marshalls.raw_to_base64(tiles), "holes": hs, "buildings": bs,
@@ -284,7 +291,8 @@ func from_dict(d: Dictionary) -> String:
 	buildings = []
 	for a in d.get("buildings", []):
 		if Buildings.TYPES.has(str(a[0])):
-			buildings.append({"type": str(a[0]), "cell": Vector2i(int(a[1]), int(a[2])), "facing": posmod(int(a[3]), 4)})
+			buildings.append({"type": str(a[0]), "cell": Vector2i(int(a[1]), int(a[2])),
+				"facing": posmod(int(a[3]), 4), "paid": int(a[4]) if a.size() > 4 else 0})
 	_reindex_buildings()
 	current = 0
 	changed.emit()
@@ -363,8 +371,8 @@ func build_sample_course() -> void:
 	_paint_path([Vector2(55.5, 13.5), Vector2(57.5, 10.5)], 1.0, T.PATH)
 
 	buildings = [
-		{"type": "clubhouse", "cell": Vector2i(2, 29), "facing": 1},
-		{"type": "restroom_hut", "cell": Vector2i(50, 27), "facing": 2},
+		{"type": "clubhouse", "cell": Vector2i(2, 29), "facing": 1, "paid": 0},
+		{"type": "restroom_hut", "cell": Vector2i(50, 27), "facing": 2, "paid": 0},
 	]
 	_reindex_buildings()
 

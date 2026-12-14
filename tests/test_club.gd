@@ -28,6 +28,7 @@ func _initialize() -> void:
 	_run("club to_dict/from_dict round trip", _test_dict)
 	_run("club ten days (tuning table)", _test_ten_days)
 	_run("buildings place, block, save and help", _test_buildings)
+	_run("balls never rest inside buildings", _test_balls_not_in_buildings)
 	print("== %d passed, %d failed ==" % [_passed, _failed])
 	if _failed > 0:
 		print("Failed: " + ", ".join(PackedStringArray(_failed_names)))
@@ -290,4 +291,29 @@ func _test_buildings() -> bool:
 	_expect(some.happiness > none.happiness, "facilities add happiness")
 	_expect(some.spend > 0, "golfers spend at facilities")
 	_expect(none.notes.size() > 0, "missing restrooms get noticed on 9 holes")
+	return true
+
+
+func _test_balls_not_in_buildings() -> bool:
+	var c = CourseData.new()
+	c.build_sample_course()
+	# Buildings right where shots on holes 1 and 2 come down, and behind a pond.
+	_expect(c.add_building("pro_shop", Vector2i(36, 27), 0), "pro shop placed")
+	_expect(c.add_building("cart_barn", Vector2i(50, 24), 0), "cart barn placed")
+	var GS = load("res://scripts/sim/golfer_sim.gd")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 99
+	var bad := 0
+	for h in c.hole_count():
+		c.current = h
+		for i in 300:
+			var g = GS.new()
+			g.skill = rng.randf()
+			for s in g.play(c, rng).shots:
+				if c.building_at(Vector2i(floori(s.rest.x), floori(s.rest.y))) != -1:
+					bad += 1
+	_expect_eq(bad, 0, "shots resting inside a building")
+	c.current = 0
+	c.set_cell(c.tee, T.WATER)
+	_expect_eq(c.hole_problem(0), "tee can't be in water", "tee in water is flagged")
 	return true

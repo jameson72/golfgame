@@ -58,13 +58,17 @@ func start(report: Dictionary, course) -> void:
 		for rd in g.rounds:
 			var hole: Dictionary = course.holes[rd.hole]
 			var tee: Vector2 = course.cell_center(hole.tee)
-			t = _walk(actor, pos, tee, t)
-			pos = tee
-			# Wait for the golfer ahead to clear the tee.
+			# Wait beside the tee until the golfer ahead has cleared it.
 			var free_at: float = hole_clear.get(rd.hole, 0.0)
 			if free_at > t:
-				_seg(actor, t, free_at, "idle", pos, pos, course.cell_center(hole.cup) - pos)
-				t = free_at
+				var side := tee + Vector2(-1.2, 1.2)
+				t = _walk(actor, pos, side, t)
+				pos = side
+				if free_at > t:
+					_seg(actor, t, free_at, "idle", pos, pos, course.cell_center(hole.cup) - pos)
+					t = free_at
+			t = _walk(actor, pos, tee, t)
+			pos = tee
 			# Tee up a ball.
 			actor.balls.append({"t0": t, "t1": t, "a": tee, "b": tee, "peak": 0.0, "lost": false})
 			var n := 0
@@ -77,9 +81,10 @@ func start(report: Dictionary, course) -> void:
 				var anim := "putt" if shot.kind == "putt" else "swing"
 				var frames := CharacterSprites.strip_length(actor.chars, anim)
 				var impact: float = t + IMPACT_FRAME[anim] * FRAME_TIME
-				_seg(actor, t, t + frames * FRAME_TIME, anim, from, from, land - from)
-				if n == 2:
-					hole_clear[rd.hole] = t
+				var aim: Vector2 = (rest if shot.kind == "putt" else land) - from
+				_seg(actor, t, t + frames * FRAME_TIME, anim, from, from, aim)
+				if n == 2 or rd.shots.size() == 1:
+					hole_clear[rd.hole] = t + frames * FRAME_TIME
 				var flight := 0.0
 				if shot.kind == "putt":
 					flight = 0.4 + from.distance_to(rest) * 1.5
