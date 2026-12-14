@@ -25,6 +25,10 @@ func play(course, rng: RandomNumberGenerator) -> Dictionary:
 	while strokes < MAX_STROKES:
 		var on_tee := shots.is_empty()
 		var lie: int = course.get_at(pos)
+		if lie == T.WATER:
+			# Should not happen, but never make a golfer play out of water.
+			pos = _drop_from_water(course, pos, course.cell_center(course.tee))
+			lie = course.get_at(pos)
 		var d := pos.distance_to(cup)
 		var shot: Dictionary
 		if not on_tee and (lie == T.GREEN or (lie == T.FAIRWAY and d < 1.5)):
@@ -175,7 +179,12 @@ func _drop_from_water(course, land: Vector2, from: Vector2) -> Vector2:
 		p += back * 0.25
 		var t: int = course.get_at(p)
 		if t != T.WATER and t != -1:
-			return p + back * 0.3
+			# Step a little further onto dry ground, but only if that spot is dry too.
+			var q := p + back * 0.3
+			var tq: int = course.get_at(q)
+			if tq != T.WATER and tq != -1:
+				return q
+			return p
 	return from
 
 

@@ -182,6 +182,9 @@ func from_dict(d: Dictionary) -> String:
 	var raw: PackedByteArray = Marshalls.base64_to_raw(str(d.get("tiles", "")))
 	if raw.size() != W * H:
 		return "tile data is damaged"
+	for v in raw:
+		if v >= T.NAMES.size():
+			return "tile data has an unknown terrain"
 	tiles = raw
 	holes = []
 	for a in d.get("holes", []):
