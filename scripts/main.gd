@@ -305,13 +305,10 @@ func _build_ui() -> void:
 	music_button.focus_mode = Control.FOCUS_NONE
 	music_button.pressed.connect(_toggle_music)
 	bar.add_child(music_button)
-	# Text for now: the help and menu icons came out cropped (asked the art thread to redo them).
-	_add_button(bar, "?", func() -> void: menus.toggle_help())
-	(bar.get_child(bar.get_child_count() - 1) as Button).tooltip_text = "Controls (F1)"
-	_add_button(bar, "Menu", func() -> void:
+	_add_icon_button(bar, preload("res://assets/ui/icon_help.png"), "Controls (F1)", func() -> void: menus.toggle_help())
+	_add_icon_button(bar, preload("res://assets/ui/icon_menu.png"), "Menu: save, load, settings (Esc)", func() -> void:
 		if not busy:
 			menus.open_pause())
-	(bar.get_child(bar.get_child_count() - 1) as Button).tooltip_text = "Menu: save, load, settings (Esc)"
 
 	# Side panel.
 	var side_bg := PanelContainer.new()
