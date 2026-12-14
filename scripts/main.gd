@@ -11,6 +11,7 @@ const ObjectsLayer = preload("res://scripts/view/objects_layer.gd")
 const Crowd = preload("res://scripts/view/crowd.gd")
 const Scorecard = preload("res://scripts/ui/scorecard.gd")
 const Club = preload("res://scripts/sim/club.gd")
+const HoleTraits = preload("res://scripts/sim/hole_traits.gd")
 const DayReport = preload("res://scripts/ui/day_report.gd")
 const PixelTheme = preload("res://scripts/ui/pixel_theme.gd")
 const Buildings = preload("res://scripts/sim/buildings.gd")
@@ -358,6 +359,9 @@ func _refresh_panels() -> void:
 	else:
 		status_label.text = "%d yards, par %d, condition %d%%" % [course.hole_yards_of(i), course.par_of(i),
 			roundi(course.holes[i].get("condition", 100.0))]
+		var traits: Array = HoleTraits.traits_of(course, i)
+		if not traits.is_empty():
+			status_label.text += "\n" + ", ".join(PackedStringArray(HoleTraits.names(traits)))
 		if problem != "":
 			status_label.text += "\nThe " + problem + "."
 	var yards: Array = []

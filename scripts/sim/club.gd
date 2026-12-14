@@ -9,6 +9,7 @@ const Thoughts = preload("res://scripts/sim/thoughts.gd")
 const GolferTypes = preload("res://scripts/sim/golfer_types.gd")
 const Buildings = preload("res://scripts/sim/buildings.gd")
 const DayTimeline = preload("res://scripts/sim/day_timeline.gd")
+const HoleTraits = preload("res://scripts/sim/hole_traits.gd")
 
 const SAVE_VERSION := 2 # 2 added staff; version 1 saves still load
 
@@ -307,6 +308,7 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 			"challenge": clampf(over / CHALLENGE_FULL_OVER_PAR, 0.0, 1.0),
 			"points": 0.0, "strokes": 0, "water": 0, "sand": 0, "three_putt": 0,
 			"condition": float(course.holes[i].get("condition", 100.0)),
+			"traits": HoleTraits.traits_of(course, i),
 		})
 
 	# 4. Satisfaction. Buildings add (or their absence takes away) happiness for everyone.
@@ -382,6 +384,7 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 			"sand_share": info.sand / n,
 			"three_putt_share": info.three_putt / n,
 			"condition": info.condition,
+			"traits": info.traits,
 			# GUESS: 2.5 stars for a neutral hole, one star per 3 points.
 			"rating": clampf(2.5 + info.points / n / 3.0, 0.0, 5.0) if players.size() > 0 else 0.0,
 		})
@@ -445,6 +448,8 @@ static func hole_points(h: Dictionary, info: Dictionary, taste: Dictionary, temp
 	if f.water == 0 and f.trees == 0:
 		t += taste.scenery * info.scenery
 	t += taste.easy * clampf(vs_expect / 2.0, -1.0, 1.0)
+	# Design traits (island green, dogleg...) please some golfers and worry others.
+	t += HoleTraits.points_for(info.get("traits", []), taste) / PTS_TASTE
 	# Condition: a worn hole annoys everyone; a pristine one is a small treat.
 	var cond: float = info.get("condition", 100.0)
 	if cond < CONDITION_OK:

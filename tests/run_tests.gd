@@ -8,6 +8,7 @@ var CourseData = load("res://scripts/sim/course_data.gd")
 var GolferSim = load("res://scripts/sim/golfer_sim.gd")
 var Thoughts = load("res://scripts/sim/thoughts.gd")
 var CourseView = load("res://scripts/view/course_view.gd")
+var HoleTraits = load("res://scripts/sim/hole_traits.gd")
 
 var _passed := 0
 var _failed := 0
@@ -38,6 +39,7 @@ func _initialize() -> void:
 	_run("golfer_sim experts beat beginners on every hole", _test_skill_averages)
 	_run("thoughts hole_thought gives a line", _test_hole_thought)
 	_run("thoughts summarize counts water/sand", _test_summarize)
+	_run("hole_traits spots island greens, doglegs, trees and open holes", _test_hole_traits)
 	print("== %d passed, %d failed ==" % [_passed, _failed])
 	if _failed > 0:
 		print("Failed: " + ", ".join(PackedStringArray(_failed_names)))
@@ -620,3 +622,43 @@ func _test_summarize() -> bool:
 	_expect_eq(f.diff, 4, "diff")
 	_expect_eq(f.holed, true, "holed")
 	return true
+
+
+func _test_hole_traits() -> bool:
+	var c = CourseData.new()
+	c.clear()
+	_expect(HoleTraits.traits_of(c, 0).is_empty(), "unfinished hole has no traits")
+	c.holes[0].tee = Vector2i(10, 20)
+	c.holes[0].cup = Vector2i(25, 20)
+	c._paint_disc(Vector2(25.5, 20.5), 4.0, T.WATER)
+	c._paint_disc(Vector2(25.5, 20.5), 2.0, T.GREEN)
+	_expect(HoleTraits.traits_of(c, 0).has("island_green"), "island green")
+
+	c.clear()
+	c.holes[0].tee = Vector2i(5, 5)
+	c.holes[0].cup = Vector2i(40, 5)
+	c._paint_capsule(Vector2(8, 5.5), Vector2(38, 5.5), 2.0, T.FAIRWAY)
+	c._paint_disc(Vector2(40.5, 5.5), 2.0, T.GREEN)
+	_expect_eq(HoleTraits.traits_of(c, 0), ["wide_open"], "plain straight hole is wide open")
+	c._paint_capsule(Vector2(8, 1.5), Vector2(38, 1.5), 1.0, T.TREES)
+	c._paint_capsule(Vector2(8, 9.5), Vector2(38, 9.5), 1.0, T.TREES)
+	_expect_eq(HoleTraits.traits_of(c, 0), ["tree_lined"], "woods both sides")
+
+	c.clear()
+	c.holes[0].tee = Vector2i(5, 30)
+	c.holes[0].cup = Vector2i(30, 10)
+	c._paint_capsule(Vector2(5.5, 28), Vector2(5.5, 12), 2.0, T.FAIRWAY)
+	c._paint_capsule(Vector2(5.5, 10.5), Vector2(28, 10.5), 2.0, T.FAIRWAY)
+	c._paint_disc(Vector2(30.5, 10.5), 2.0, T.GREEN)
+	c._paint_disc(Vector2(30.5, 13.5), 1.2, T.SAND)
+	c._paint_disc(Vector2(33.5, 10.5), 1.2, T.SAND)
+	var tr: Array = HoleTraits.traits_of(c, 0)
+	_expect(tr.has("dogleg") and tr.has("guarded_green"), "dogleg with bunkers: %s" % str(tr))
+
+	# A pro likes a hard hole more than a weekend duffer does.
+	var GT = load("res://scripts/sim/golfer_types.gd")
+	var pro: float = HoleTraits.points_for(["island_green"], GT.get_type("touring_pro").taste)
+	var duffer: float = HoleTraits.points_for(["island_green"], GT.get_type("weekend_duffer").taste)
+	_expect(pro > 0.0 and duffer < 0.0, "island green: pro %.1f, duffer %.1f" % [pro, duffer])
+	return true
+

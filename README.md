@@ -52,6 +52,11 @@ played wears it down, and worn holes make putting harder and golfers grumpier. G
 the worst holes first; you start with one. Marshals ($25 a day) keep golfers moving, so there is less waiting on
 tees. Both walk the course during the day replay. Wages, wear and repair rates are GUESSES in `scripts/sim/club.gd`.
 
+Hole design traits (`scripts/sim/hole_traits.gd`): the game reads each hole's shape and tags it, for example
+island green, water to carry, dogleg, bunkered green, tree-lined, risk and reward, or wide open. Traits show under
+the hole name. Each golfer type likes some and dislikes others (a touring pro loves an island green, a weekend
+duffer dreads it), and the report names a signature hole when one stands out.
+
 ## How the golfer plays
 - Each tile is 10 yards. Par comes from straight-line hole length (up to 250 yds par 3, up to 470 par 4, else par 5).
 - Before each shot the golfer looks at a fan of possible landing spots and picks the one that leaves the

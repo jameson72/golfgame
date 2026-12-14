@@ -2,6 +2,7 @@
 extends AcceptDialog
 
 const GolferTypes = preload("res://scripts/sim/golfer_types.gd")
+const HoleTraits = preload("res://scripts/sim/hole_traits.gd")
 
 var text: RichTextLabel
 
@@ -48,8 +49,14 @@ func show_report(r: Dictionary) -> void:
 
 	if not r.hole_stats.is_empty():
 		s += "[b]Holes[/b]\n"
+		var best := signature_hole(r.hole_stats)
 		for h in r.hole_stats:
 			s += "Hole %d (par %d): avg %.1f, rated %s" % [h.hole, h.par, h.avg_strokes, stars(h.rating)]
+			if h.hole == best:
+				s += " [color=gold]signature hole[/color]"
+			var traits: Array = h.get("traits", [])
+			if not traits.is_empty():
+				s += "  [i]%s[/i]" % ", ".join(PackedStringArray(HoleTraits.names(traits)))
 			var notes: Array = []
 			if h.water_share >= 0.1:
 				notes.append("%d%% found water" % roundi(h.water_share * 100.0))
@@ -109,3 +116,21 @@ static func pace_text(avg_wait: float) -> String:
 	if avg_wait < 20.0:
 		return "slow, golfers queue on tees"
 	return "crawling, long queues on tees"
+
+
+## The best-rated hole number, if a course of 2+ holes has one rated 3.5 stars or
+## more that stands out from the rest; otherwise -1. GUESS thresholds.
+static func signature_hole(stats: Array) -> int:
+	if stats.size() < 2:
+		return -1
+	var best: Dictionary = stats[0]
+	for h in stats:
+		if h.rating > best.rating:
+			best = h
+	if best.rating < 3.5:
+		return -1
+	for h in stats:
+		if h != best and h.rating > best.rating - 0.25:
+			return -1
+	return best.hole
+
