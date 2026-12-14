@@ -8,6 +8,7 @@ const GolferSim = preload("res://scripts/sim/golfer_sim.gd")
 const Thoughts = preload("res://scripts/sim/thoughts.gd")
 const GolferTypes = preload("res://scripts/sim/golfer_types.gd")
 const Buildings = preload("res://scripts/sim/buildings.gd")
+const DayTimeline = preload("res://scripts/sim/day_timeline.gd")
 
 const SAVE_VERSION := 1
 
@@ -57,6 +58,17 @@ const HOLE_POINTS_SCALE := 4.0
 ## Price term: + PRICE_BONUS when paying nothing, falling to PRICE_PENALTY at
 ## the golfer's full budget. GUESS
 const PRICE_BONUS := 8.0
+## Pace of play. Waiting on a tee for the group ahead costs happiness. Seconds are
+## replay seconds from day_timeline.gd (a whole hole takes about 40-60 of them).
+## A wait shorter than WAIT_FREE is not noticed. GUESS
+const WAIT_FREE := 3.0
+## Satisfaction lost per second waited past WAIT_FREE, times temper (impatient
+## golfers mind more). GUESS
+const WAIT_PENALTY_PER_SEC := 0.35
+## Most satisfaction one round can lose to waiting. GUESS
+const WAIT_PENALTY_MAX := 20.0
+## A single wait this long gets a remark in the feed. GUESS
+const WAIT_REMARK_SECS := 12.0
 const PRICE_PENALTY := -10.0
 ## Scenery: trees/water tiles within this many tiles of the tee-cup line. GUESS
 const SCENERY_RADIUS := 3.0
@@ -142,7 +154,7 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 		"turned_away_by_type": {}, "by_type": {}, "avg_satisfaction": 0.0,
 		"income": 0, "upkeep": upkeep, "profit": 0, "money": money,
 		"reputation": reputation, "feed": [], "hole_stats": [], "golfers": [],
-		"fees": 0, "shop_income": 0,
+		"fees": 0, "shop_income": 0, "avg_wait": 0.0,
 	}
 	for id in GolferTypes.ids():
 		report.by_type[id] = 0
@@ -190,12 +202,26 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 			var r := sim.play(course, rng)
 			var f := Thoughts.summarize(r)
 			var entry := {"strokes": r.strokes, "par": r.par, "facts": f, "thought": Thoughts.hole_thought(r, rng)}
-			if keep_shots:
-				entry.shots = r.shots
-				entry.hole = open[hi]
+			entry.shots = r.shots
+			entry.hole = open[hi]
 			row.append(entry)
 		results.append(row)
 	course.current = saved_current
+
+	# 2b. Walk the day through: who waited on which tee for the group ahead.
+	var tl_golfers: Array = []
+	for p in players.size():
+		var rounds: Array = []
+		for h in results[p]:
+			rounds.append({"hole": h.hole, "shots": h.shots, "thought": h.thought})
+		tl_golfers.append({"name": players[p].name, "rounds": rounds})
+	var timeline := DayTimeline.build(tl_golfers, course)
+	var total_wait := 0.0
+	for a in timeline.actors:
+		total_wait += a.total_wait
+	report.avg_wait = total_wait / maxf(1.0, players.size())
+	if keep_shots:
+		report.timeline = timeline
 
 	# 3. Per-hole character: length, scenery and how hard it played today.
 	var hole_info: Array = []
@@ -240,8 +266,16 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 				info.three_putt += 1
 			_add(feed, "Hole %d: %s" % [open[hi] + 1, h.thought])
 		var price_term := lerpf(PRICE_BONUS, PRICE_PENALTY, clampf(g.price_ratio, 0.0, 1.0))
+		var waits: Dictionary = timeline.actors[p].waits if p < timeline.actors.size() else {}
+		var wait_term := 0.0
+		for hole_i in waits:
+			var secs: float = waits[hole_i]
+			wait_term += maxf(0.0, secs - WAIT_FREE) * WAIT_PENALTY_PER_SEC * temper
+			if secs >= WAIT_REMARK_SECS:
+				_add(feed, "Hole %d: %s" % [hole_i + 1, wait_remark(g.temperament, rng)])
+		wait_term = minf(wait_term, WAIT_PENALTY_MAX)
 		var sat := clampf(START_SATISFACTION + pts_sum / n_holes * HOLE_POINTS_SCALE + price_term
-			+ facilities.happiness, 0.0, 100.0)
+			+ facilities.happiness - wait_term, 0.0, 100.0)
 		for note in facilities.notes:
 			if rng.randf() < 0.3:
 				_add(feed, note)
@@ -250,6 +284,7 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 		var golfer_report := {
 			"name": g.name, "type": g.type, "total": total, "par_total": par_total,
 			"satisfaction": roundi(sat),
+			"wait": timeline.actors[p].total_wait if p < timeline.actors.size() else 0.0,
 		}
 		if keep_shots:
 			var rounds: Array = []
@@ -360,6 +395,14 @@ static func scenery_of(course, i: int) -> float:
 	if near == 0:
 		return 0.0
 	return clampf(float(pretty) / near / SCENERY_FULL, 0.0, 1.0)
+
+
+## What a golfer says after a long wait on a tee. temperament 0 = impatient.
+static func wait_remark(temperament: float, rng: RandomNumberGenerator) -> String:
+	var calm := ["Bit of a wait on the tee.", "Had time for a sandwich on the tee."]
+	var cross := ["Waited ages on the tee!", "Slow group ahead. So slow.", "Is anyone running this place?"]
+	var pool: Array = calm if temperament >= 0.5 else cross
+	return pool[rng.randi() % pool.size()]
 
 
 ## One course-level remark from a golfer, given satisfaction and price ratio.

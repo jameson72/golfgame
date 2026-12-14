@@ -43,6 +43,10 @@ and upkeep, makes golfers a bit happier, and most earn money per golfer. Restroo
 every 6 holes; a 6+ hole course with no restrooms, or a 9+ hole course with nowhere to eat, gets complaints.
 Balls stop against buildings the way they do against trees.
 
+Pace of play (`scripts/sim/day_timeline.gd`): golfers tee off a few seconds apart, and a golfer who reaches a tee
+before the group ahead has moved on waits beside it. Waiting costs happiness (more for impatient golfers), so a
+busy, popular course gets slower and grumpier. The day report rates the pace. The same timeline drives the replay.
+
 ## How the golfer plays
 - Each tile is 10 yards. Par comes from straight-line hole length (up to 250 yds par 3, up to 470 par 4, else par 5).
 - Before each shot the golfer looks at a fan of possible landing spots and picks the one that leaves the
@@ -55,7 +59,7 @@ Balls stop against buildings the way they do against trees.
 ## Code layout
 | Folder | What lives there |
 | --- | --- |
-| `scripts/sim/` | Rules and data, no drawing: terrain table, course grid and holes, golfer simulation, thoughts, golfer types, the club (money, fees, upkeep, reputation, a simulated day) |
+| `scripts/sim/` | Rules and data, no drawing: terrain table, course grid and holes, golfer simulation, thoughts, golfer types, buildings, the day timeline (who walks where, who waits), the club (money, fees, upkeep, reputation, a simulated day) |
 | `scripts/view/` | Drawing: the course (tiles, trees, flags, rotation) and the overlay (golfer, ball, trails, thought bubble) |
 | `scripts/ui/` | The scorecard and the end-of-day report |
 | `scripts/main.gd` | The main scene: toolbar, side panel, input, camera, animation |

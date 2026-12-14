@@ -1,11 +1,8 @@
 ## Replays a simulated day on screen: every golfer from the day report walks
 ## the course, swings, watches the ball and shares a thought after each hole.
 ##
-## The shots were already decided by club.simulate_day(), so this is only a
-## timeline: each golfer gets a list of segments (walk, swing, wait, think) and
-## each ball a list of flights. Golfers tee off a few seconds apart and wait on a
-## tee until the golfer ahead has played their second shot there (simple pace of
-## play). All timings are in seconds at 1x speed and are GUESSES for feel.
+## The shots and the timeline (sim/day_timeline.gd) were already worked out by
+## club.simulate_day(); this only draws them as time passes.
 extends Node2D
 
 const CharacterSprites = preload("res://scripts/view/character_sprites.gd")
@@ -14,16 +11,9 @@ const BALL = preload("res://assets/objects/ball.png")
 const BALL_SHADOW = preload("res://assets/objects/ball_shadow.png")
 
 const CHARACTERS := ["golfer_a", "golfer_b", "golfer_c", "golfer_d"]
-const START_GAP := 4.0 # seconds between golfers arriving at the first tee
-const WALK_SPEED := 5.0 # tiles per second
-const FRAME_TIME := 0.08 # per swing or putt frame
+const DayTimeline = preload("res://scripts/sim/day_timeline.gd")
+const FRAME_TIME := DayTimeline.FRAME_TIME
 const WALK_FRAME_TIME := 0.12
-const IMPACT_FRAME := {"swing": 4, "putt": 3}
-const THINK_TIME := 2.5
-## Walking cost per terrain (T order: rough, fairway, green, sand, water, trees, path).
-## Golfers prefer cart paths, keep off greens and sand, and never wade through water.
-## 0 = can't walk there. GUESS
-const WALK_COST := [1.2, 1.0, 2.5, 3.0, 0.0, 2.0, 0.4]
 
 signal finished
 
@@ -34,7 +24,6 @@ var time := 0.0
 var running := false
 var actors: Array = []
 var end_time := 0.0
-var _astar: AStarGrid2D
 
 
 func setup(v, o) -> void:
@@ -47,80 +36,15 @@ func start(report: Dictionary, course) -> void:
 	actors.clear()
 	time = 0.0
 	end_time = 0.0
-	_build_paths(course)
-	# For each hole, when the previous golfer played their second shot there.
-	var hole_clear := {}
-	var k := 0
-	for g in report.golfers:
-		if not g.has("rounds") or g.rounds.is_empty():
-			continue
-		var actor := {
-			"name": g.name,
-			"chars": CharacterSprites.load_set(CHARACTERS[absi(hash(g.name)) % CHARACTERS.size()]),
-			"segs": [], "balls": [], "seg_i": 0, "ball_i": 0,
-		}
-		var t := k * START_GAP
-		var pos: Vector2 = course.cell_center(course.holes[g.rounds[0].hole].tee) + Vector2(-1.5, 1.0)
-		for rd in g.rounds:
-			var hole: Dictionary = course.holes[rd.hole]
-			var tee: Vector2 = course.cell_center(hole.tee)
-			# Wait beside the tee until the golfer ahead has cleared it.
-			var free_at: float = hole_clear.get(rd.hole, 0.0)
-			if free_at > t:
-				var side := tee + Vector2(-1.2, 1.2)
-				t = _walk(actor, pos, side, t)
-				pos = side
-				if free_at > t:
-					_seg(actor, t, free_at, "idle", pos, pos, course.cell_center(hole.cup) - pos)
-					t = free_at
-			t = _walk(actor, pos, tee, t)
-			pos = tee
-			# Tee up a ball.
-			actor.balls.append({"t0": t, "t1": t, "a": tee, "b": tee, "peak": 0.0, "lost": false})
-			var n := 0
-			for shot in rd.shots:
-				n += 1
-				var from: Vector2 = shot.from
-				var land: Vector2 = shot.land
-				var rest: Vector2 = shot.rest
-				t = _walk(actor, pos, from, t)
-				var anim := "putt" if shot.kind == "putt" else "swing"
-				var frames := CharacterSprites.strip_length(actor.chars, anim)
-				var impact: float = t + IMPACT_FRAME[anim] * FRAME_TIME
-				var aim: Vector2 = (rest if shot.kind == "putt" else land) - from
-				_seg(actor, t, t + frames * FRAME_TIME, anim, from, from, aim)
-				if n == 2 or rd.shots.size() == 1:
-					hole_clear[rd.hole] = t + frames * FRAME_TIME
-				var flight := 0.0
-				if shot.kind == "putt":
-					flight = 0.4 + from.distance_to(rest) * 1.5
-					actor.balls.append({"t0": impact, "t1": impact + flight, "a": from, "b": rest, "peak": 0.0, "lost": false})
-				else:
-					var carry := from.distance_to(land)
-					flight = 0.35 + carry * 0.035
-					var lost: bool = shot.penalty > 0
-					actor.balls.append({"t0": impact, "t1": impact + flight, "a": from, "b": land,
-						"peak": clampf(carry * 0.3, 0.3, 5.0), "lost": lost})
-					if not lost and rest != land:
-						var roll := 0.2 + land.distance_to(rest) * 0.15
-						actor.balls.append({"t0": impact + flight, "t1": impact + flight + roll, "a": land, "b": rest, "peak": 0.0, "lost": false})
-						flight += roll
-					elif lost:
-						# The dropped ball appears at its new spot a moment later.
-						actor.balls.append({"t0": impact + flight + 0.5, "t1": impact + flight + 0.6, "a": rest, "b": rest, "peak": 0.0, "lost": false})
-						flight += 0.6
-				t = maxf(t + frames * FRAME_TIME, impact + flight) + 0.2
-				pos = from
-				if shot.holed:
-					actor.balls.append({"t0": t, "t1": t, "a": rest, "b": rest, "peak": 0.0, "lost": true, "holed": true})
-				t = _walk(actor, pos, rest, t)
-				pos = rest
-			_seg(actor, t, t + THINK_TIME, "idle", pos, pos, Vector2(1, 1), rd.thought)
-			t += THINK_TIME
-		actor.end = t
-		end_time = maxf(end_time, t)
-		actors.append(actor)
-		k += 1
+	var tl: Dictionary = report.get("timeline", {})
+	if tl.is_empty():
+		tl = DayTimeline.build(report.golfers, course)
+	for a in tl.actors:
+		a.chars = CharacterSprites.load_set(CHARACTERS[absi(hash(a.name)) % CHARACTERS.size()])
+		a.seg_i = 0
+		a.ball_i = 0
+		actors.append(a)
+	end_time = tl.end_time
 	running = not actors.is_empty()
 	set_process(running)
 	if not running:
@@ -134,56 +58,6 @@ func stop() -> void:
 	queue_redraw()
 	if objects != null:
 		objects.queue_redraw()
-
-
-func _seg(actor: Dictionary, t0: float, t1: float, anim: String, a: Vector2, b: Vector2,
-		face: Vector2, thought: String = "") -> void:
-	actor.segs.append({"t0": t0, "t1": t1, "anim": anim, "a": a, "b": b, "face": face, "thought": thought})
-
-
-func _build_paths(course) -> void:
-	_astar = AStarGrid2D.new()
-	_astar.region = Rect2i(0, 0, course.W, course.H)
-	_astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
-	_astar.update()
-	for y in course.H:
-		for x in course.W:
-			var c := Vector2i(x, y)
-			var cost: float = WALK_COST[course.get_cell(c)]
-			if cost <= 0.0 or course.building_at(c) != -1:
-				_astar.set_point_solid(c, true)
-			else:
-				_astar.set_point_weight_scale(c, cost)
-
-
-## Walks from a to b along the cheapest route (paths, around water and buildings).
-func _walk(actor: Dictionary, a: Vector2, b: Vector2, t: float) -> float:
-	var d := a.distance_to(b)
-	if d < 0.2:
-		return t
-	var points: Array = [a]
-	var ca := Vector2i(floori(a.x), floori(a.y))
-	var cb := Vector2i(floori(b.x), floori(b.y))
-	if d > 2.0 and _astar != null and _astar.is_in_boundsv(ca) and _astar.is_in_boundsv(cb) \
-			and not _astar.is_point_solid(ca) and not _astar.is_point_solid(cb):
-		var cells: Array = _astar.get_id_path(ca, cb)
-		# Keep only the corners of the route, at cell centres.
-		var last_dir := Vector2i.ZERO
-		for i in range(1, cells.size() - 1):
-			var step: Vector2i = cells[i + 1] - cells[i]
-			if step != last_dir:
-				points.append(Vector2(cells[i]) + Vector2(0.5, 0.5))
-				last_dir = step
-	points.append(b)
-	for i in points.size() - 1:
-		var p: Vector2 = points[i]
-		var q: Vector2 = points[i + 1]
-		var dur := p.distance_to(q) / WALK_SPEED
-		if dur <= 0.0:
-			continue
-		_seg(actor, t, t + dur, "walk", p, q, q - p)
-		t += dur
-	return t
 
 
 func _process(delta: float) -> void:

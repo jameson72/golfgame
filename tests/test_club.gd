@@ -29,6 +29,7 @@ func _initialize() -> void:
 	_run("club ten days (tuning table)", _test_ten_days)
 	_run("buildings place, block, save and help", _test_buildings)
 	_run("balls never rest inside buildings", _test_balls_not_in_buildings)
+	_run("pace of play: busy days mean longer tee waits", _test_pace)
 	print("== %d passed, %d failed ==" % [_passed, _failed])
 	if _failed > 0:
 		print("Failed: " + ", ".join(PackedStringArray(_failed_names)))
@@ -317,3 +318,29 @@ func _test_balls_not_in_buildings() -> bool:
 	c.set_cell(c.tee, T.WATER)
 	_expect_eq(c.hole_problem(0), "tee can't be in water", "tee in water is flagged")
 	return true
+
+
+func _test_pace() -> bool:
+	var c = _sample()
+	var quiet_wait := 0.0
+	var busy_wait := 0.0
+	for i in 6:
+		var quiet = Club.new()
+		quiet.reputation = 0.0
+		var rq: Dictionary = quiet.simulate_day(c, _rng(100 + i))
+		quiet_wait += rq.avg_wait * rq.visitors
+		var busy = Club.new()
+		busy.reputation = 5.0
+		var rb: Dictionary = busy.simulate_day(c, _rng(100 + i), true)
+		busy_wait += rb.avg_wait * rb.visitors
+		_expect(rb.has("timeline"), "keep_shots stores the timeline")
+		_expect_eq(rb.timeline.actors.size(), rb.visitors, "one timeline actor per visitor")
+		for g in rb.golfers:
+			_expect(g.wait >= 0.0, "wait is never negative")
+		_expect(rb.golfers[0].wait == 0.0, "first golfer out never waits")
+		_expect(not rq.has("timeline"), "no timeline without keep_shots")
+	_expect(busy_wait > quiet_wait, "busy days have more total waiting (%.1f vs %.1f)" % [busy_wait, quiet_wait])
+	var w = load("res://scripts/ui/day_report.gd")
+	_expect(w.pace_text(0.0).begins_with("brisk"), "pace text for no waiting")
+	return true
+

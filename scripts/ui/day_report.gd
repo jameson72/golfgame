@@ -32,7 +32,8 @@ func show_report(r: Dictionary) -> void:
 				parts.append("%s %d" % [GolferTypes.get_type(id).name, r.by_type[id]])
 		if not parts.is_empty():
 			s += ", ".join(parts) + "\n"
-		s += "Average happiness: %d / 100\n\n" % roundi(r.avg_satisfaction)
+		s += "Average happiness: %d / 100\n" % roundi(r.avg_satisfaction)
+		s += "Pace of play: %s\n\n" % pace_text(r.get("avg_wait", 0.0))
 	s += "[b]Money[/b]\n"
 	s += "Green fees  [color=lightgreen]+$%s[/color]\n" % _money(r.get("fees", r.income))
 	if r.get("shop_income", 0) > 0:
@@ -92,3 +93,14 @@ static func _money(v: int) -> String:
 ## "$1,234" or "-$1,234".
 static func money_text(v: int) -> String:
 	return ("-$" if v < 0 else "$") + _money(v)
+
+
+## Average tee wait per golfer (replay seconds) as words. GUESS thresholds.
+static func pace_text(avg_wait: float) -> String:
+	if avg_wait < 4.0:
+		return "brisk, hardly any waiting"
+	if avg_wait < 10.0:
+		return "steady, a little waiting on tees"
+	if avg_wait < 20.0:
+		return "slow, golfers queue on tees"
+	return "crawling, long queues on tees"
