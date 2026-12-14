@@ -4,7 +4,8 @@
 extends CanvasLayer
 
 const Settings = preload("res://scripts/settings.gd")
-const TITLE_ART := "res://assets/ui/title.png"
+const TITLE_PLATE := "res://assets/ui/title_plate.png"
+const TITLE_BG := "res://assets/ui/title_bg.png"
 const SLOT_COUNT := 3
 
 var host # main.gd
@@ -19,7 +20,7 @@ var _slot_mode := "load"
 var _slot_box: VBoxContainer
 var _slot_title: Label
 var _menu_box: VBoxContainer
-var _title_art: TextureRect
+var _title_bg: TextureRect
 ## The controls page was opened from the menu (Back returns there) rather than with F1.
 var _help_from_menu := false
 
@@ -30,6 +31,14 @@ func _ready() -> void:
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_root.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(_root)
+	# The title screen's painting, behind everything (only on the title screen).
+	_title_bg = TextureRect.new()
+	_title_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_title_bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_title_bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	if ResourceLoader.exists(TITLE_BG):
+		_title_bg.texture = load(TITLE_BG)
+	_root.add_child(_title_bg)
 	_dim = ColorRect.new()
 	_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_dim.color = Color(0.03, 0.06, 0.04, 0.55)
@@ -55,6 +64,8 @@ func _center(child: Control) -> CenterContainer:
 
 
 func _show_page(name: String) -> void:
+	_title_bg.visible = at_title and _title_bg.texture != null
+	_dim.color.a = 0.25 if _title_bg.visible else 0.55
 	for k in _pages:
 		_pages[k].visible = (k == name)
 	_page = name
@@ -80,27 +91,31 @@ func _build_menu() -> CenterContainer:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 8)
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
-	_title_art = TextureRect.new()
-	_title_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_title_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_title_art.custom_minimum_size = Vector2(560, 220)
-	if ResourceLoader.exists(TITLE_ART):
-		_title_art.texture = load(TITLE_ART)
-	else:
-		_title_art.visible = false
-	box.add_child(_title_art)
+	# The working title is written over the wooden plate's cream centre.
+	var plate := TextureRect.new()
+	plate.custom_minimum_size = Vector2(512, 192)
+	plate.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	plate.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	if ResourceLoader.exists(TITLE_PLATE):
+		plate.texture = load(TITLE_PLATE)
+	box.add_child(plate)
 	var title := Label.new()
 	title.name = "Title"
 	title.text = "Golf Course Builder"
+	title.set_anchors_preset(Control.PRESET_FULL_RECT)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 40)
-	title.add_theme_color_override("font_outline_color", Color(0.05, 0.15, 0.05))
-	title.add_theme_constant_override("outline_size", 8)
-	box.add_child(title)
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 34)
+	title.add_theme_color_override("font_color", Color(0.3, 0.17, 0.08) if plate.texture != null else Color.WHITE)
+	if plate.texture == null:
+		title.add_theme_color_override("font_outline_color", Color(0.05, 0.15, 0.05))
+		title.add_theme_constant_override("outline_size", 8)
+	plate.add_child(title)
 	var sub := Label.new()
 	sub.text = "Design it. Run it. Play it."
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sub.modulate = Color(1, 1, 1, 0.8)
+	sub.add_theme_color_override("font_outline_color", Color(0.05, 0.1, 0.05))
+	sub.add_theme_constant_override("outline_size", 6)
 	box.add_child(sub)
 	box.add_child(Control.new())
 	var panel := PanelContainer.new()

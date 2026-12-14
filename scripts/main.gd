@@ -32,6 +32,8 @@ const TOOL_ICONS := [
 	preload("res://assets/ui/icon_level.png"),
 ]
 
+const ICON_MUSIC_ON = preload("res://assets/ui/icon_music_on.png")
+const ICON_MUSIC_OFF = preload("res://assets/ui/icon_music_off.png")
 const TOOL_TEE := 7
 const TOOL_CUP := 8
 const TOOL_BUILD := 9
@@ -116,6 +118,7 @@ var sfx: Node
 var side_panel: PanelContainer
 var top_bar: PanelContainer
 var ui_layer: CanvasLayer
+var music_button: Button
 var settings = Settings.new()
 var menus: CanvasLayer
 var tutorial: PanelContainer
@@ -205,6 +208,12 @@ func new_game(kind: String) -> void:
 		start_tutorial()
 
 
+func _toggle_music() -> void:
+	var on: bool = sfx.toggle_music()
+	music_button.icon = ICON_MUSIC_ON if on else ICON_MUSIC_OFF
+	_log("Music %s (M)." % ("on" if on else "off"))
+
+
 func start_tutorial() -> void:
 	tutorial.start()
 
@@ -255,6 +264,9 @@ func _build_ui() -> void:
 
 	var build_opt := OptionButton.new()
 	build_opt.focus_mode = Control.FOCUS_NONE
+	build_opt.fit_to_longest_item = false
+	build_opt.clip_text = true
+	build_opt.custom_minimum_size.x = 150
 	for id in Buildings.ORDER:
 		build_opt.add_item("%s $%d" % [Buildings.TYPES[id].name, Buildings.TYPES[id].cost])
 	build_opt.item_selected.connect(func(idx: int) -> void:
@@ -264,10 +276,17 @@ func _build_ui() -> void:
 	bar.add_child(VSeparator.new())
 	brush_opt = OptionButton.new()
 	brush_opt.focus_mode = Control.FOCUS_NONE
+	brush_opt.fit_to_longest_item = false
+	brush_opt.custom_minimum_size.x = 92
 	brush_opt.tooltip_text = "Brush size (- and = keys). Shift+drag fills a rectangle."
 	for s in range(1, MAX_BRUSH + 1):
 		brush_opt.add_item("Brush %d" % s)
 	brush_opt.item_selected.connect(func(idx: int) -> void: brush = idx + 1)
+	var brush_icon := TextureRect.new()
+	brush_icon.texture = preload("res://assets/ui/icon_brush_size.png")
+	brush_icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	brush_icon.tooltip_text = brush_opt.tooltip_text
+	bar.add_child(brush_icon)
 	bar.add_child(brush_opt)
 	bar.add_child(VSeparator.new())
 	_add_icon_button(bar, preload("res://assets/ui/icon_rotate_left.png"), "Rotate left (Q)", _rotate.bind(-1))
@@ -276,12 +295,23 @@ func _build_ui() -> void:
 	bar.add_child(VSeparator.new())
 	money_label = Label.new()
 	bar.add_child(money_label)
+	money_label.tooltip_text = "Money, reputation (stars out of 5) and the day"
+	money_label.mouse_filter = Control.MOUSE_FILTER_STOP
 	bar.add_child(VSeparator.new())
 	_add_button(bar, "Goals", _show_goals)
+	music_button = Button.new()
+	music_button.icon = ICON_MUSIC_ON
+	music_button.tooltip_text = "Music on / off (M)"
+	music_button.focus_mode = Control.FOCUS_NONE
+	music_button.pressed.connect(_toggle_music)
+	bar.add_child(music_button)
+	# Text for now: the help and menu icons came out cropped (asked the art thread to redo them).
 	_add_button(bar, "?", func() -> void: menus.toggle_help())
+	(bar.get_child(bar.get_child_count() - 1) as Button).tooltip_text = "Controls (F1)"
 	_add_button(bar, "Menu", func() -> void:
 		if not busy:
 			menus.open_pause())
+	(bar.get_child(bar.get_child_count() - 1) as Button).tooltip_text = "Menu: save, load, settings (Esc)"
 
 	# Side panel.
 	var side_bg := PanelContainer.new()
@@ -338,6 +368,7 @@ func _build_ui() -> void:
 	var you_row := HBoxContainer.new()
 	side.add_child(you_row)
 	_add_button(you_row, "Play it yourself (P)", _on_play_yourself)
+	(you_row.get_child(0) as Button).icon = preload("res://assets/ui/icon_play.png")
 
 	var club_row := HBoxContainer.new()
 	side.add_child(club_row)
@@ -569,9 +600,9 @@ func _refresh_panels() -> void:
 func _update_money() -> void:
 	if money_label == null:
 		return
-	var cost_note := "  (sandbox: building is free)" if sandbox else ""
-	var members := "   %d members" % club.members.size() if club.membership_dues > 0 or not club.members.is_empty() else ""
-	money_label.text = "%s   %s %.1f stars   Day %d%s%s" % [
+	var cost_note := "  Sandbox" if sandbox else ""
+	var members := "  %d members" % club.members.size() if club.membership_dues > 0 or not club.members.is_empty() else ""
+	money_label.text = "%s  %s %.1f  Day %d%s%s" % [
 		DayReport.money_text(club.money), DayReport.stars(club.reputation), club.reputation, club.day, members, cost_note]
 
 
@@ -707,7 +738,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		_quick_save()
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M:
-		_log("Music %s (M)." % ("on" if sfx.toggle_music() else "off"))
+		_toggle_music()
 		return
 	if play.active:
 		_play_mode_input(event)
