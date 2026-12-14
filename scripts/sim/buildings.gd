@@ -5,7 +5,9 @@ extends RefCounted
 
 ## id -> {name, size (footprint in tiles, x by y when facing 0), cost, upkeep per day,
 ##        happiness (added to every golfer's day), spend (dollars per golfer, income),
-##        per_holes (one is enough for this many holes; 0 = one per course is enough)}
+##        per_holes (one is enough for this many holes; 0 = one per course is enough),
+##        scenery (decor only: how much it brightens holes it stands near, in "pretty
+##        tiles" like trees and water; see club.scenery_of), facings (false = one sprite)}
 const TYPES := {
 	"clubhouse": {"name": "Clubhouse", "size": Vector2i(3, 3), "cost": 12000, "upkeep": 60,
 		"happiness": 6.0, "spend": 6, "per_holes": 0},
@@ -17,8 +19,18 @@ const TYPES := {
 		"happiness": 4.0, "spend": 0, "per_holes": 6},
 	"cart_barn": {"name": "Cart barn", "size": Vector2i(3, 2), "cost": 5000, "upkeep": 25,
 		"happiness": 2.0, "spend": 5, "per_holes": 0},
+	# Decor: small, cheap, and they make the holes they stand by prettier.
+	"bench": {"name": "Bench", "size": Vector2i(1, 1), "cost": 200, "upkeep": 1,
+		"happiness": 0.0, "spend": 0, "per_holes": 0, "scenery": 3.0, "decor": true},
+	"flower_bed": {"name": "Flower bed", "size": Vector2i(1, 1), "cost": 300, "upkeep": 3,
+		"happiness": 0.0, "spend": 0, "per_holes": 0, "scenery": 5.0, "decor": true, "facings": false},
+	"fountain": {"name": "Fountain", "size": Vector2i(1, 1), "cost": 2000, "upkeep": 10,
+		"happiness": 0.0, "spend": 0, "per_holes": 0, "scenery": 10.0, "decor": true, "facings": false},
+	"ball_washer": {"name": "Ball washer", "size": Vector2i(1, 1), "cost": 250, "upkeep": 1,
+		"happiness": 1.0, "spend": 0, "per_holes": 3, "scenery": 0.0, "decor": true},
 }
-const ORDER := ["clubhouse", "pro_shop", "snack_stand", "restroom_hut", "cart_barn"]
+const ORDER := ["clubhouse", "pro_shop", "snack_stand", "restroom_hut", "cart_barn",
+	"bench", "flower_bed", "fountain", "ball_washer"]
 ## Refund when a building is removed. GUESS
 const REFUND_SHARE := 0.5
 

@@ -107,6 +107,24 @@ def copy_buildings(design, repo):
             shutil.copy(os.path.join(design, "buildings", name), os.path.join(out, name))
 
 
+# Decor placed like buildings: (asset name, design file stem, has 4 facings).
+DECOR = [("bench", "bench_b", True), ("flower_bed", "flower_bed", False),
+         ("fountain", "fountain", False), ("ball_washer", "ball_washer", True)]
+
+
+def copy_decor(design, repo):
+    """Decor from design/objects, named like buildings (<name>_<facing>.png or <name>.png)."""
+    out = os.path.join(repo, "assets", "buildings")
+    os.makedirs(out, exist_ok=True)
+    for name, stem, facings in DECOR:
+        if facings:
+            for f in ["se", "sw", "nw", "ne"]:
+                shutil.copy(os.path.join(design, "objects", "%s_%s.png" % (stem, f)),
+                            os.path.join(out, "%s_%s.png" % (name, f)))
+        else:
+            shutil.copy(os.path.join(design, "objects", stem + ".png"), os.path.join(out, name + ".png"))
+
+
 def copy_extra_golfers(design, repo):
     """Golfers b, c and d plus staff (greenskeeper, marshal): 8-direction idles, 4-diagonal walks, and swing/putt strips where they exist."""
     for g in ["golfer_b", "golfer_c", "golfer_d", "greenskeeper", "marshal"]:
@@ -127,3 +145,4 @@ if __name__ == "__main__":
     main(sys.argv[1], sys.argv[2])
     copy_extra_golfers(sys.argv[1], sys.argv[2])
     copy_buildings(sys.argv[1], sys.argv[2])
+    copy_decor(sys.argv[1], sys.argv[2])

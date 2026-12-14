@@ -543,7 +543,16 @@ static func scenery_of(course, i: int) -> float:
 				pretty += 1
 	if near == 0:
 		return 0.0
-	return clampf(float(pretty) / near / SCENERY_FULL, 0.0, 1.0)
+	# Decor (benches, flower beds, fountains) near the line of play counts too.
+	var extra := 0.0
+	for bld in course.buildings:
+		var sc: float = Buildings.TYPES[bld.type].get("scenery", 0.0)
+		if sc <= 0.0:
+			continue
+		var p := Vector2(bld.cell) + Vector2(0.5, 0.5)
+		if p.distance_to(Geometry2D.get_closest_point_to_segment(p, a, b)) <= r + 1.0:
+			extra += sc
+	return clampf((pretty + extra) / near / SCENERY_FULL, 0.0, 1.0)
 
 
 ## The most this golfer would pay per week to be a member of an n-hole course.

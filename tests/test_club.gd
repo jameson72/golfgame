@@ -33,6 +33,7 @@ func _initialize() -> void:
 	_run("staff: condition wears, greenskeepers restore, marshals speed up", _test_staff)
 	_run("memberships: join, pay dues, play free, cancel, save", _test_members)
 	_run("goals: rewards once, samples don't pay, saved", _test_goals)
+	_run("decor brightens holes; every building has its sprites", _test_decor)
 	print("== %d passed, %d failed ==" % [_passed, _failed])
 	if _failed > 0:
 		print("Failed: " + ", ".join(PackedStringArray(_failed_names)))
@@ -507,5 +508,25 @@ func _test_goals() -> bool:
 	var b = Club.new()
 	b.from_dict(JSON.parse_string(JSON.stringify(club.to_dict())))
 	_expect_eq(b.goals_done, club.goals_done, "goals saved")
+	return true
+
+
+func _test_decor() -> bool:
+	var B = load("res://scripts/sim/buildings.gd")
+	var c = _sample()
+	var before: float = Club.scenery_of(c, 0)
+	_expect(c.add_building("fountain", Vector2i(8, 36), 0), "fountain placed")
+	_expect(c.add_building("flower_bed", Vector2i(10, 36), 0), "flower bed placed")
+	_expect(Club.scenery_of(c, 0) > before, "decor raises scenery")
+	var far: float = Club.scenery_of(c, 2)
+	var c2 = _sample()
+	_expect(absf(Club.scenery_of(c2, 2) - far) < 0.001, "decor far away changes nothing")
+	for id in B.ORDER:
+		_expect(B.TYPES.has(id), "%s in TYPES" % id)
+		if B.TYPES[id].get("facings", true):
+			for f in ["se", "sw", "nw", "ne"]:
+				_expect(ResourceLoader.exists("res://assets/buildings/%s_%s.png" % [id, f]), "%s_%s sprite" % [id, f])
+		else:
+			_expect(ResourceLoader.exists("res://assets/buildings/%s.png" % id), "%s sprite" % id)
 	return true
 

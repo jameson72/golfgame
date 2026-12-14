@@ -43,6 +43,8 @@ Buildings (`scripts/sim/buildings.gd`): clubhouse, pro shop, snack stand, restro
 and upkeep, makes golfers a bit happier, and most earn money per golfer. Restrooms and snack stands are wanted about
 every 6 holes; a 6+ hole course with no restrooms, or a 9+ hole course with nowhere to eat, gets complaints.
 Balls stop against buildings the way they do against trees.
+Decor (bench, flower bed, fountain, ball washer) is placed with the same Build tool. It costs little and makes
+the holes it stands near prettier, which golfers who like scenery enjoy.
 
 **Goals** (top bar) lists twelve things to aim for, from finishing a first hole to an 18-hole, 4-star club, each
 with a cash reward (`scripts/sim/goals.gd`). Loading a sample course or building in Sandbox doesn't earn them.

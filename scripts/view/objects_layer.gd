@@ -101,7 +101,11 @@ func building_item(type_id: String, origin: Vector2i, facing: int) -> Dictionary
 		q = 2
 	elif front.y < 0.0:
 		q = 3
-	var tex: Texture2D = load("res://assets/buildings/%s_%s.png" % [type_id, FACING_SUFFIX[q]])
+	var tex: Texture2D
+	if Buildings.TYPES[type_id].get("facings", true):
+		tex = load("res://assets/buildings/%s_%s.png" % [type_id, FACING_SUFFIX[q]])
+	else:
+		tex = load("res://assets/buildings/%s.png" % type_id)
 	var g := Vector2((min_x + max_x) * 0.5, max_y)
 	return {"texture": tex, "pos": _anchor(tex, g), "depth": view.tile_to_screen(center).y}
 
