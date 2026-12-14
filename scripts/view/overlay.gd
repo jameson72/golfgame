@@ -36,6 +36,17 @@ const STRIPS := {
 		preload("res://assets/characters/golfer_a/putt_south-west_strip.png"),
 		preload("res://assets/characters/golfer_a/putt_north-west_strip.png"),
 		preload("res://assets/characters/golfer_a/putt_north-east_strip.png")]},
+	"celebrate": {"feet": Vector2(34, 56), "dirs": [
+		preload("res://assets/characters/golfer_a/celebrate_south-east_strip.png"),
+		preload("res://assets/characters/golfer_a/celebrate_south-west_strip.png"),
+		preload("res://assets/characters/golfer_a/celebrate_north-west_strip.png"),
+		preload("res://assets/characters/golfer_a/celebrate_north-east_strip.png")]},
+	# Only drawn facing the viewer (see face_viewer), so the back views repeat the front ones.
+	"frustrated": {"feet": Vector2(34, 56), "dirs": [
+		preload("res://assets/characters/golfer_a/frustrated_south-east_strip.png"),
+		preload("res://assets/characters/golfer_a/frustrated_south-west_strip.png"),
+		preload("res://assets/characters/golfer_a/frustrated_south-west_strip.png"),
+		preload("res://assets/characters/golfer_a/frustrated_south-east_strip.png")]},
 }
 
 var view # course_view.gd
@@ -49,6 +60,8 @@ var show_golfer := false
 ## "idle", or a key of STRIPS; golfer_frame picks the frame in the strip.
 var golfer_anim := "idle"
 var golfer_frame := 0
+## Turn the golfer towards the viewer (south-east or south-west), for reactions.
+var face_viewer := false
 var trails: Array = [] # [from, land, rest, is_penalty]
 var splash := Vector2.ZERO
 var splash_time := 0.0
@@ -74,7 +87,8 @@ func set_golfer(p: Vector2, facing: Vector2) -> void:
 	_golfer_changed()
 
 
-func set_golfer_anim(anim: String, frame: int) -> void:
+func set_golfer_anim(anim: String, frame: int, toward_viewer: bool = false) -> void:
+	face_viewer = toward_viewer
 	golfer_anim = anim
 	golfer_frame = frame
 	_golfer_changed()
@@ -143,6 +157,8 @@ func golfer_sprite() -> Dictionary:
 		q = 2
 	elif face.y < 0.0:
 		q = 3
+	if face_viewer:
+		q = 1 if face.x < 0.0 else 0
 	var strip: Dictionary = STRIPS[golfer_anim]
 	var stex: Texture2D = strip.dirs[q]
 	var cell := float(stex.get_height())

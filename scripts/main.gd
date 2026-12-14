@@ -543,6 +543,19 @@ func _play_animated(i: int) -> void:
 	overlay.think(thought)
 	_log("[i]\"%s\"[/i]" % thought)
 	_refresh_panels()
+	# React: cheer a birdie or better, sulk at a double bogey or worse.
+	var diff: int = result.strokes - result.par
+	var reaction := ""
+	if result.holed and diff <= -1:
+		reaction = "celebrate"
+	elif not result.holed or diff >= 2:
+		reaction = "frustrated"
+	if reaction != "":
+		for f in overlay.strip_length(reaction):
+			overlay.set_golfer_anim(reaction, f, true)
+			await get_tree().create_timer(0.12).timeout
+		await get_tree().create_timer(0.4).timeout
+		overlay.set_golfer_anim("idle", 0)
 
 
 func _describe(n: int, shot: Dictionary) -> String:

@@ -63,6 +63,9 @@ def main(design, repo):
     for d in GOLFER_DIRS:
         shutil.copy(os.path.join(design, "characters", "golfer_a", "idle_%s.png" % d),
                     os.path.join(out, "idle_%s.png" % d))
+    for name in ["celebrate_%s_strip.png" % d for d in DIAGONALS] + \
+            ["frustrated_south-east_strip.png", "frustrated_south-west_strip.png"]:
+        shutil.copy(os.path.join(design, "characters", "golfer_a", name), os.path.join(out, name))
     for kind in GOLFER_STRIPS:
         for d in DIAGONALS:
             name = "%s_%s_strip.png" % (kind, d)
