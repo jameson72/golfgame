@@ -16,6 +16,7 @@ New to Godot or git? Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.m
 | Input | Does |
 | --- | --- |
 | Keys 1 to 9 or the toolbar | Rough, Fairway, Green, Sand, Water, Trees, Path, Tee, Cup |
+| Key 0, or pick from the building list | Build: click to place, right-click to remove (half refund), R turns it |
 | Left drag | Paint terrain, or click to place the tee or cup of the current hole |
 | Right drag | Erase back to rough |
 | Middle drag, WASD or arrows | Pan |
@@ -35,6 +36,12 @@ The top bar shows your money, reputation (stars) and the day. Painting terrain c
 golfers of five types arrive (more with more stars and more holes), skip the course if it's too pricey for them,
 play every playable hole, and pay. The end-of-day report shows income, upkeep, profit, a rating per hole, what
 golfers said and how happy each one was. Happiness moves your reputation a little each day. Ctrl+Z refunds an edit.
+While the day runs you watch every golfer play (1x, 3x, 10x, or skip to the report).
+
+Buildings (`scripts/sim/buildings.gd`): clubhouse, pro shop, snack stand, restrooms and cart barn. Each costs money
+and upkeep, makes golfers a bit happier, and most earn money per golfer. Restrooms and snack stands are wanted about
+every 6 holes; a 6+ hole course with no restrooms, or a 9+ hole course with nowhere to eat, gets complaints.
+Balls stop against buildings the way they do against trees.
 
 ## How the golfer plays
 - Each tile is 10 yards. Par comes from straight-line hole length (up to 250 yds par 3, up to 470 par 4, else par 5).

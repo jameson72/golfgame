@@ -36,11 +36,11 @@ func play(course, rng: RandomNumberGenerator) -> Dictionary:
 
 	while strokes < MAX_STROKES:
 		var on_tee := shots.is_empty()
-		var lie: int = course.get_at(pos)
+		var lie: int = course.play_at(pos)
 		if lie == T.WATER:
 			# Should not happen, but never make a golfer play out of water.
 			pos = _drop_from_water(course, pos, course.cell_center(course.tee))
-			lie = course.get_at(pos)
+			lie = course.play_at(pos)
 		var d := pos.distance_to(cup)
 		var shot: Dictionary
 		if not on_tee and (lie == T.GREEN or (lie == T.FAIRWAY and d < 1.5)):
@@ -76,7 +76,7 @@ func _putt(course, pos: Vector2, cup: Vector2, lie: int, rng: RandomNumberGenera
 	var line := (cup - pos).normalized()
 	var past := 1.0 if rng.randf() < 0.6 else -1.0
 	var rest := cup + line.rotated(rng.randf_range(-0.6, 0.6)) * past * (miss_ft / 30.0)
-	var rest_lie: int = course.get_at(rest)
+	var rest_lie: int = course.play_at(rest)
 	if rest_lie == -1 or rest_lie == T.WATER:
 		rest = cup - line * (miss_ft / 30.0)
 	shot.rest = rest
@@ -121,7 +121,7 @@ func _full_shot(course, pos: Vector2, cup: Vector2, lie: int, on_tee: bool, rng:
 		shot.yards = roundi(pos.distance_to(land) * course.YARDS_PER_TILE)
 		shot.tree_hit = true
 
-	var land_lie: int = course.get_at(land)
+	var land_lie: int = course.play_at(land)
 	if land_lie == -1:
 		shot.penalty = 1
 		shot.rest = pos # replay from the same spot
@@ -140,7 +140,7 @@ func _full_shot(course, pos: Vector2, cup: Vector2, lie: int, on_tee: bool, rng:
 	var travelled := 0.0
 	while travelled < roll:
 		var nxt := rest + dir * minf(step, roll - travelled)
-		var t: int = course.get_at(nxt)
+		var t: int = course.play_at(nxt)
 		if t == -1 or t == T.WATER:
 			break
 		rest = nxt
@@ -158,7 +158,7 @@ func _full_shot(course, pos: Vector2, cup: Vector2, lie: int, on_tee: bool, rng:
 		shot.outcome = "Holed out!"
 	shot.rest = rest
 	if not shot.holed:
-		shot.outcome = T.NAMES[course.get_at(rest)]
+		shot.outcome = T.NAMES[course.play_at(rest)]
 		if shot.tree_hit:
 			shot.outcome = "Hit a tree, " + shot.outcome.to_lower()
 	return shot
@@ -212,13 +212,13 @@ func _tree_hit(course, from: Vector2, to: Vector2) -> Vector2:
 		var p := from.lerp(to, u)
 		if p.distance_to(from) < 1.2:
 			continue
-		if course.get_at(p) == T.TREES:
+		if course.play_at(p) == T.TREES:
 			return p
 	return Vector2(-1, -1)
 
 
 func _avoid_at(course, p: Vector2) -> float:
-	var t: int = course.get_at(p)
+	var t: int = course.play_at(p)
 	if t == -1:
 		return T.OUT_OF_BOUNDS_AVOID
 	return T.AVOID[t]
@@ -229,11 +229,11 @@ func _drop_from_water(course, land: Vector2, from: Vector2) -> Vector2:
 	var p := land
 	for i in 200:
 		p += back * 0.25
-		var t: int = course.get_at(p)
+		var t: int = course.play_at(p)
 		if t != T.WATER and t != -1:
 			# Step a little further onto dry ground, but only if that spot is dry too.
 			var q := p + back * 0.3
-			var tq: int = course.get_at(q)
+			var tq: int = course.play_at(q)
 			if tq != T.WATER and tq != -1:
 				return q
 			return p

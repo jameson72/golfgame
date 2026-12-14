@@ -16,12 +16,17 @@ const TREE_TEXTURES := [
 ]
 const FLAG = preload("res://assets/objects/flagstick.png")
 const TEE_MARKERS = preload("res://assets/objects/tee_markers_red.png")
+const Buildings = preload("res://scripts/sim/buildings.gd")
+## Screen quadrant of a building's front -> file suffix.
+const FACING_SUFFIX := ["se", "sw", "nw", "ne"]
 
 var view # course_view.gd
 var overlay # overlay.gd, which owns the golfer's position and animation
 var crowd # crowd.gd, golfers replaying a simulated day
 ## Show hole numbers next to each tee.
 var show_labels := true
+## Building preview under the mouse: {type, cell, facing, ok}, or {} for none.
+var ghost: Dictionary = {}
 
 ## Cached [depth, texture, top-left screen position] for static objects.
 var _static: Array = []
@@ -59,6 +64,10 @@ func _rebuild() -> void:
 			var g: Vector2 = view.iso(Vector2(a + 0.5, b + 0.5)) + jitter
 			_static.append([g.y, tex, _anchor(tex, g)])
 
+	for b in course.buildings:
+		var item := building_item(b.type, b.cell, b.facing)
+		_static.append([item.depth, item.texture, item.pos])
+
 	for i in course.hole_count():
 		var hole: Dictionary = course.holes[i]
 		if course.in_bounds(hole.tee):
@@ -68,6 +77,33 @@ func _rebuild() -> void:
 			var g: Vector2 = view.tile_to_screen(course.cell_center(hole.cup)) + Vector2(0, 3)
 			_static.append([g.y, FLAG, _anchor(FLAG, g)])
 	_dirty = false
+
+
+## Texture, top-left position and sort depth for a building in the current view.
+func building_item(type_id: String, origin: Vector2i, facing: int) -> Dictionary:
+	var size: Vector2i = Buildings.size_for(type_id, facing)
+	var corners := [Vector2(origin), Vector2(origin) + Vector2(size.x, 0),
+		Vector2(origin) + Vector2(size), Vector2(origin) + Vector2(0, size.y)]
+	var min_x := INF
+	var max_x := -INF
+	var max_y := -INF
+	for c in corners:
+		var p: Vector2 = view.tile_to_screen(c)
+		min_x = minf(min_x, p.x)
+		max_x = maxf(max_x, p.x)
+		max_y = maxf(max_y, p.y)
+	var center := Vector2(origin) + Vector2(size) * 0.5
+	var front: Vector2 = view.tile_to_screen(center + Buildings.facing_dir(facing)) - view.tile_to_screen(center)
+	var q := 0
+	if front.x < 0.0 and front.y >= 0.0:
+		q = 1
+	elif front.x < 0.0:
+		q = 2
+	elif front.y < 0.0:
+		q = 3
+	var tex: Texture2D = load("res://assets/buildings/%s_%s.png" % [type_id, FACING_SUFFIX[q]])
+	var g := Vector2((min_x + max_x) * 0.5, max_y)
+	return {"texture": tex, "pos": _anchor(tex, g), "depth": view.tile_to_screen(center).y}
 
 
 ## Top-left position that puts a sprite's bottom centre on ground point g.
@@ -87,11 +123,16 @@ func _draw() -> void:
 	if crowd != null:
 		for g in crowd.sprites():
 			items.append([g.depth, g])
+	if not ghost.is_empty():
+		var gi := building_item(ghost.type, ghost.cell, ghost.facing)
+		items.append([gi.depth, gi.texture, gi.pos, Color(1, 1, 1, 0.7) if ghost.ok else Color(1, 0.4, 0.4, 0.6)])
 	items.sort_custom(func(x, y): return x[0] < y[0])
 	for it in items:
 		if it[1] is Dictionary:
 			var gs: Dictionary = it[1]
 			draw_texture_rect_region(gs.texture, gs.rect, gs.src)
+		elif it.size() > 3:
+			draw_texture(it[1], it[2], it[3])
 		else:
 			draw_texture(it[1], it[2])
 

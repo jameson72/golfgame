@@ -27,6 +27,7 @@ func _initialize() -> void:
 	_run("club closed course", _test_closed)
 	_run("club to_dict/from_dict round trip", _test_dict)
 	_run("club ten days (tuning table)", _test_ten_days)
+	_run("buildings place, block, save and help", _test_buildings)
 	print("== %d passed, %d failed ==" % [_passed, _failed])
 	if _failed > 0:
 		print("Failed: " + ", ".join(PackedStringArray(_failed_names)))
@@ -176,7 +177,8 @@ func _test_simulate_day() -> bool:
 	_expect_eq(club.day, 2, "day advanced")
 	_expect(not r.closed, "open")
 	_expect(r.visitors > 0, "visitors > 0")
-	_expect_eq(r.income, club.green_fee_per_hole * 3 * r.visitors, "income = fee * holes * payers")
+	_expect_eq(r.fees, club.green_fee_per_hole * 3 * r.visitors, "fees = fee * holes * payers")
+	_expect_eq(r.income, r.fees + r.shop_income, "income = fees + shop income")
 	_expect_eq(r.profit, r.income - r.upkeep, "profit")
 	_expect_eq(club.money, money0 + r.profit, "money changes by profit")
 	_expect_eq(r.money, club.money, "report money")
@@ -257,4 +259,35 @@ func _test_ten_days() -> bool:
 		_expect(r.reputation >= 0.0 and r.reputation <= 5.0, "rep in range day %d" % r.day)
 	_expect_eq(club.day, 11, "ten days passed")
 	_expect_eq(club.history.size(), 10, "history size")
+	return true
+
+
+func _test_buildings() -> bool:
+	var c = CourseData.new()
+	_expect_eq(c.building_problem("clubhouse", Vector2i(10, 10), 0), "", "free spot is fine")
+	_expect(c.add_building("clubhouse", Vector2i(10, 10), 0), "placed")
+	_expect_eq(c.building_at(Vector2i(12, 12)), 0, "covers its 3x3 footprint")
+	_expect_eq(c.building_at(Vector2i(13, 12)), -1, "not beyond it")
+	_expect(c.building_problem("restroom_hut", Vector2i(11, 11), 0) != "", "no overlap")
+	_expect(c.building_problem("clubhouse", Vector2i(c.W - 2, 0), 0) != "", "not off the map")
+	c.set_cell(Vector2i(20, 20), T.WATER)
+	_expect(c.building_problem("restroom_hut", Vector2i(20, 20), 0) != "", "not on water")
+	_expect_eq(c.play_at(Vector2(11.5, 11.5)), T.TREES, "plays like trees")
+	# Odd facings swap the footprint.
+	_expect(c.add_building("pro_shop", Vector2i(30, 5), 1), "pro shop turned")
+	_expect_eq(c.building_at(Vector2i(31, 7)), 1, "2x3 when turned")
+	var d = JSON.parse_string(JSON.stringify(c.to_dict()))
+	var c2 = CourseData.new()
+	_expect_eq(c2.from_dict(d), "", "loads")
+	_expect_eq(c2.buildings.size(), 2, "buildings saved")
+	_expect_eq(c2.building_at(Vector2i(31, 7)), 1, "footprint rebuilt on load")
+	c2.remove_building(0)
+	_expect_eq(c2.building_at(Vector2i(10, 10)), -1, "removed")
+	# Facilities make golfers happier on the sample course.
+	var Buildings = load("res://scripts/sim/buildings.gd")
+	var none: Dictionary = Buildings.effects({}, 9)
+	var some: Dictionary = Buildings.effects({"clubhouse": 1, "restroom_hut": 2, "snack_stand": 2}, 9)
+	_expect(some.happiness > none.happiness, "facilities add happiness")
+	_expect(some.spend > 0, "golfers spend at facilities")
+	_expect(none.notes.size() > 0, "missing restrooms get noticed on 9 holes")
 	return true

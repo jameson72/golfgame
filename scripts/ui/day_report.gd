@@ -34,7 +34,9 @@ func show_report(r: Dictionary) -> void:
 			s += ", ".join(parts) + "\n"
 		s += "Average happiness: %d / 100\n\n" % roundi(r.avg_satisfaction)
 	s += "[b]Money[/b]\n"
-	s += "Green fees  [color=lightgreen]+$%s[/color]\n" % _money(r.income)
+	s += "Green fees  [color=lightgreen]+$%s[/color]\n" % _money(r.get("fees", r.income))
+	if r.get("shop_income", 0) > 0:
+		s += "Clubhouse, shop and food  [color=lightgreen]+$%s[/color]\n" % _money(r.shop_income)
 	s += "Upkeep  [color=salmon]-$%s[/color]\n" % _money(r.upkeep)
 	var col := "lightgreen" if r.profit >= 0 else "salmon"
 	s += "Profit  [color=%s]%s$%s[/color]   Balance $%s\n" % [col, "+" if r.profit >= 0 else "-", _money(absi(r.profit)), _money(r.money)]

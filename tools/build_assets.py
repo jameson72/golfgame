@@ -29,7 +29,7 @@ OBJECTS = [
 UI_FILES = ["ninepatch/%s.png" % n for n in
             ["panel", "panel_dark", "button_normal", "button_hover", "button_pressed", "bubble", "bubble_tail"]] + \
            ["icons/icon_%s.png" % n for n in
-            ["rough", "fairway", "green", "bunker", "water", "tree", "path", "tee", "cup",
+            ["rough", "fairway", "green", "bunker", "water", "tree", "path", "tee", "cup", "building",
              "rotate_left", "rotate_right", "undo", "money"]]
 GOLFER_STRIPS = ["walk", "swing", "putt"]
 DIAGONALS = ["south-east", "south-west", "north-east", "north-west"]
@@ -94,6 +94,19 @@ def main(design, repo):
             shutil.copy(os.path.join(design, "characters", "golfer_a", name), os.path.join(out, name))
 
 
+BUILDINGS = ["clubhouse", "pro_shop", "snack_stand", "restroom_hut", "cart_barn"]
+
+
+def copy_buildings(design, repo):
+    """Buildings with four facings each: <name>_<se|sw|nw|ne>.png, anchor bottom-centre."""
+    out = os.path.join(repo, "assets", "buildings")
+    os.makedirs(out, exist_ok=True)
+    for b in BUILDINGS:
+        for f in ["se", "sw", "nw", "ne"]:
+            name = "%s_%s.png" % (b, f)
+            shutil.copy(os.path.join(design, "buildings", name), os.path.join(out, name))
+
+
 def copy_extra_golfers(design, repo):
     """Golfers b, c and d: 8-direction idles, 4-diagonal walks, and swing/putt strips where they exist."""
     for g in ["golfer_b", "golfer_c", "golfer_d"]:
@@ -113,3 +126,4 @@ def copy_extra_golfers(design, repo):
 if __name__ == "__main__":
     main(sys.argv[1], sys.argv[2])
     copy_extra_golfers(sys.argv[1], sys.argv[2])
+    copy_buildings(sys.argv[1], sys.argv[2])

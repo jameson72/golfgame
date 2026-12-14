@@ -13,17 +13,19 @@ const Scorecard = preload("res://scripts/ui/scorecard.gd")
 const Club = preload("res://scripts/sim/club.gd")
 const DayReport = preload("res://scripts/ui/day_report.gd")
 const PixelTheme = preload("res://scripts/ui/pixel_theme.gd")
+const Buildings = preload("res://scripts/sim/buildings.gd")
 ## Toolbar icons, in tool order (terrains, then tee and cup).
 const TOOL_ICONS := [
 	preload("res://assets/ui/icon_rough.png"), preload("res://assets/ui/icon_fairway.png"),
 	preload("res://assets/ui/icon_green.png"), preload("res://assets/ui/icon_bunker.png"),
 	preload("res://assets/ui/icon_water.png"), preload("res://assets/ui/icon_tree.png"),
 	preload("res://assets/ui/icon_path.png"), preload("res://assets/ui/icon_tee.png"),
-	preload("res://assets/ui/icon_cup.png"),
+	preload("res://assets/ui/icon_cup.png"), preload("res://assets/ui/icon_building.png"),
 ]
 
 const TOOL_TEE := 7
 const TOOL_CUP := 8
+const TOOL_BUILD := 9
 const PAN_SPEED := 700.0
 const SAVE_PATH := "user://course.json"
 const SIM_COUNT := 50
@@ -47,6 +49,8 @@ var camera: Camera2D
 var rng := RandomNumberGenerator.new()
 
 var current_tool: int = T.FAIRWAY
+var build_type: String = Buildings.ORDER[0]
+var build_facing := 1
 var brush := 1
 var painting := false
 var erasing := false
@@ -121,10 +125,11 @@ func _build_ui() -> void:
 	var names: Array = T.NAMES.duplicate()
 	names.append("Tee")
 	names.append("Cup")
+	names.append("Build (0, R turns)")
 	for i in names.size():
 		var b := Button.new()
 		b.icon = TOOL_ICONS[i]
-		b.tooltip_text = "%d: %s" % [i + 1, names[i]]
+		b.tooltip_text = "%d: %s" % [(i + 1) % 10, names[i]]
 		b.toggle_mode = true
 		b.button_group = group
 		b.focus_mode = Control.FOCUS_NONE
@@ -133,6 +138,14 @@ func _build_ui() -> void:
 		bar.add_child(b)
 		tool_buttons.append(b)
 
+	var build_opt := OptionButton.new()
+	build_opt.focus_mode = Control.FOCUS_NONE
+	for id in Buildings.ORDER:
+		build_opt.add_item("%s $%d" % [Buildings.TYPES[id].name, Buildings.TYPES[id].cost])
+	build_opt.item_selected.connect(func(idx: int) -> void:
+		build_type = Buildings.ORDER[idx]
+		_select_tool(TOOL_BUILD))
+	bar.add_child(build_opt)
 	bar.add_child(VSeparator.new())
 	var brush_opt := OptionButton.new()
 	brush_opt.focus_mode = Control.FOCUS_NONE
@@ -243,7 +256,7 @@ func _build_ui() -> void:
 	side.add_child(log_label)
 
 	var help := Label.new()
-	help.text = "Keys 1-9: tools   Left drag: paint / place\nRight drag: erase   Middle drag or WASD: pan\nWheel: zoom   Q / E: rotate   Ctrl+Z: undo\nSpace: play hole"
+	help.text = "Keys 1-9, 0: tools   R: turn building\nLeft drag: paint / place   Right drag: erase\nMiddle drag or WASD: pan   Wheel: zoom\nQ / E: rotate   Ctrl+Z: undo   Space: play hole"
 	help.add_theme_font_size_override("font_size", 11)
 	help.modulate = Color(1, 1, 1, 0.7)
 	side.add_child(help)
@@ -426,6 +439,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			_undo()
 		elif k >= KEY_1 and k <= KEY_9:
 			_select_tool(k - KEY_1)
+		elif k == KEY_0:
+			_select_tool(TOOL_BUILD)
+		elif k == KEY_R:
+			build_facing = (build_facing + 1) % 4
+			_update_hover()
 		elif k == KEY_SPACE:
 			_on_play_hole()
 		elif k == KEY_Q:
@@ -480,6 +498,29 @@ func _paint_paid(cell: Vector2i, t: int) -> void:
 	course.paint_cells(cells, t)
 
 
+func _place_building(cell: Vector2i) -> void:
+	var problem: String = course.building_problem(build_type, cell, build_facing)
+	if problem != "":
+		_log("[color=orange]Can't build there: %s.[/color]" % problem)
+		return
+	var cost: int = Buildings.TYPES[build_type].cost
+	if not sandbox and not club.try_spend(cost):
+		_log("[color=orange]A %s costs $%d.[/color]" % [Buildings.TYPES[build_type].name, cost])
+		return
+	course.add_building(build_type, cell, build_facing)
+	_update_money()
+
+
+func _remove_building_at(cell: Vector2i) -> void:
+	var i: int = course.building_at(cell)
+	if i == -1:
+		return
+	var b: Dictionary = course.remove_building(i)
+	if not sandbox:
+		club.money += roundi(Buildings.TYPES[b.type].cost * Buildings.REFUND_SHARE)
+	_update_money()
+
+
 func _push_undo() -> void:
 	if busy:
 		return
@@ -507,7 +548,19 @@ func _update_hover() -> void:
 	var cell: Vector2i = view.screen_to_cell(view.get_local_mouse_position())
 	if busy or not course.in_bounds(cell):
 		overlay.set_hover([], Color.WHITE)
+		if not objects.ghost.is_empty():
+			objects.ghost = {}
+			objects.queue_redraw()
 		return
+	if current_tool == TOOL_BUILD:
+		var ok: bool = course.building_problem(build_type, cell, build_facing) == ""
+		objects.ghost = {"type": build_type, "cell": cell, "facing": build_facing, "ok": ok}
+		objects.queue_redraw()
+		overlay.set_hover(Buildings.cells(build_type, cell, build_facing), Color(0.5, 1, 0.5) if ok else Color(1, 0.4, 0.4))
+		return
+	if not objects.ghost.is_empty():
+		objects.ghost = {}
+		objects.queue_redraw()
 	var cells: Array = []
 	var r := 0 if current_tool >= TOOL_TEE else brush - 1
 	for dy in range(-r, r + 1):
@@ -524,7 +577,13 @@ func _apply_at_mouse() -> void:
 	var cell: Vector2i = view.screen_to_cell(view.get_local_mouse_position())
 	if not course.in_bounds(cell):
 		return
-	if erasing:
+	if current_tool == TOOL_BUILD:
+		painting = false
+		if erasing:
+			_remove_building_at(cell)
+		else:
+			_place_building(cell)
+	elif erasing:
 		_paint_paid(cell, T.ROUGH)
 	elif current_tool < TOOL_TEE:
 		_paint_paid(cell, current_tool)

@@ -7,6 +7,7 @@ const T = preload("res://scripts/sim/terrain.gd")
 const GolferSim = preload("res://scripts/sim/golfer_sim.gd")
 const Thoughts = preload("res://scripts/sim/thoughts.gd")
 const GolferTypes = preload("res://scripts/sim/golfer_types.gd")
+const Buildings = preload("res://scripts/sim/buildings.gd")
 
 const SAVE_VERSION := 1
 
@@ -117,6 +118,8 @@ func daily_upkeep(course) -> int:
 	var total := 0.0
 	for i in counts.size():
 		total += counts[i] * UPKEEP[i]
+	for b in course.buildings:
+		total += Buildings.TYPES[b.type].upkeep
 	return roundi(total)
 
 
@@ -139,6 +142,7 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 		"turned_away_by_type": {}, "by_type": {}, "avg_satisfaction": 0.0,
 		"income": 0, "upkeep": upkeep, "profit": 0, "money": money,
 		"reputation": reputation, "feed": [], "hole_stats": [], "golfers": [],
+		"fees": 0, "shop_income": 0,
 	}
 	for id in GolferTypes.ids():
 		report.by_type[id] = 0
@@ -208,7 +212,8 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 			"points": 0.0, "strokes": 0, "water": 0, "sand": 0, "three_putt": 0,
 		})
 
-	# 4. Satisfaction.
+	# 4. Satisfaction. Buildings add (or their absence takes away) happiness for everyone.
+	var facilities := Buildings.effects(course.building_counts(), n_holes)
 	var sat_total := 0.0
 	for p in players.size():
 		var g: Dictionary = players[p]
@@ -235,7 +240,11 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 				info.three_putt += 1
 			_add(feed, "Hole %d: %s" % [open[hi] + 1, h.thought])
 		var price_term := lerpf(PRICE_BONUS, PRICE_PENALTY, clampf(g.price_ratio, 0.0, 1.0))
-		var sat := clampf(START_SATISFACTION + pts_sum / n_holes * HOLE_POINTS_SCALE + price_term, 0.0, 100.0)
+		var sat := clampf(START_SATISFACTION + pts_sum / n_holes * HOLE_POINTS_SCALE + price_term
+			+ facilities.happiness, 0.0, 100.0)
+		for note in facilities.notes:
+			if rng.randf() < 0.3:
+				_add(feed, note)
 		sat_total += sat
 		_add(feed, course_comment(sat, g.price_ratio))
 		var golfer_report := {
@@ -270,7 +279,9 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 	report.feed = top_feed(feed, FEED_SIZE)
 
 	# 5. Money and reputation.
-	var income := price * players.size()
+	var income: int = (price + int(facilities.spend)) * players.size()
+	report.fees = price * players.size()
+	report.shop_income = facilities.spend * players.size()
 	if players.size() > 0:
 		var target := clampf(report.avg_satisfaction / 100.0 * MAX_REPUTATION, 0.0, MAX_REPUTATION)
 		reputation = clampf(reputation + (target - reputation) * REPUTATION_RATE, 0.0, MAX_REPUTATION)

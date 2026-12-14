@@ -9,7 +9,8 @@ const W := 64
 const H := 44
 const YARDS_PER_TILE := 10.0 # GUESS: one tile is 10 yards
 const MAX_HOLES := 18
-const SAVE_VERSION := 1
+const SAVE_VERSION := 2 # 2 added buildings; version 1 saves still load
+const Buildings = preload("res://scripts/sim/buildings.gd")
 
 ## Emitted whenever terrain or holes change, so views can redraw.
 signal changed
@@ -17,6 +18,10 @@ signal changed
 var tiles := PackedByteArray()
 ## Each hole is {"tee": Vector2i, "cup": Vector2i}; (-1, -1) means not placed yet.
 var holes: Array = []
+## Club buildings: {"type": id, "cell": Vector2i top-left of the footprint, "facing": 0-3}.
+var buildings: Array = []
+## Map cell -> index into buildings, for every covered cell.
+var _occupied := {}
 ## The hole the editor and the single-hole play button work on.
 var current := 0
 
@@ -104,9 +109,77 @@ func paint_cells(cells: Array, t: int) -> void:
 func clear() -> void:
 	tiles.resize(W * H)
 	tiles.fill(T.ROUGH)
+	buildings = []
+	_reindex_buildings()
 	holes = [_empty_hole()]
 	current = 0
 	changed.emit()
+
+
+# --- Buildings ---------------------------------------------------------------
+
+func _reindex_buildings() -> void:
+	_occupied.clear()
+	for i in buildings.size():
+		var b: Dictionary = buildings[i]
+		for c in Buildings.cells(b.type, b.cell, b.facing):
+			_occupied[c] = i
+
+
+## Index of the building covering cell c, or -1.
+func building_at(c: Vector2i) -> int:
+	return _occupied.get(c, -1)
+
+
+## Why a building can't go here, or "" if it can.
+func building_problem(type_id: String, origin: Vector2i, facing: int) -> String:
+	for c in Buildings.cells(type_id, origin, facing):
+		if not in_bounds(c):
+			return "off the map"
+		if building_at(c) != -1:
+			return "on top of another building"
+		var t := get_cell(c)
+		if t == T.WATER or t == T.GREEN or t == T.SAND:
+			return "on water, a green or sand"
+		for h in holes:
+			if h.tee == c or h.cup == c:
+				return "on a tee or cup"
+	return ""
+
+
+func add_building(type_id: String, origin: Vector2i, facing: int) -> bool:
+	if building_problem(type_id, origin, facing) != "":
+		return false
+	buildings.append({"type": type_id, "cell": origin, "facing": posmod(facing, 4)})
+	_reindex_buildings()
+	changed.emit()
+	return true
+
+
+func remove_building(i: int) -> Dictionary:
+	if i < 0 or i >= buildings.size():
+		return {}
+	var b: Dictionary = buildings[i]
+	buildings.remove_at(i)
+	_reindex_buildings()
+	changed.emit()
+	return b
+
+
+func building_counts() -> Dictionary:
+	var out := {}
+	for b in buildings:
+		out[b.type] = out.get(b.type, 0) + 1
+	return out
+
+
+## Terrain as the golfer simulation sees it: buildings play like trees
+## (the ball stops against them). -1 off the map.
+func play_at(p: Vector2) -> int:
+	var c := Vector2i(floori(p.x), floori(p.y))
+	if building_at(c) != -1:
+		return T.TREES
+	return get_cell(c)
 
 
 # --- Holes -------------------------------------------------------------------
@@ -180,15 +253,19 @@ func to_dict() -> Dictionary:
 	var hs: Array = []
 	for h in holes:
 		hs.append([h.tee.x, h.tee.y, h.cup.x, h.cup.y])
+	var bs: Array = []
+	for b in buildings:
+		bs.append([b.type, b.cell.x, b.cell.y, b.facing])
 	return {
 		"version": SAVE_VERSION, "w": W, "h": H,
-		"tiles": Marshalls.raw_to_base64(tiles), "holes": hs,
+		"tiles": Marshalls.raw_to_base64(tiles), "holes": hs, "buildings": bs,
 	}
 
 
 ## Returns "" on success, or an error message.
 func from_dict(d: Dictionary) -> String:
-	if int(d.get("version", 0)) != SAVE_VERSION:
+	var version := int(d.get("version", 0))
+	if version < 1 or version > SAVE_VERSION:
 		return "unknown save version"
 	if int(d.get("w", 0)) != W or int(d.get("h", 0)) != H:
 		return "saved map is a different size"
@@ -204,6 +281,11 @@ func from_dict(d: Dictionary) -> String:
 		holes.append({"tee": Vector2i(int(a[0]), int(a[1])), "cup": Vector2i(int(a[2]), int(a[3]))})
 	if holes.is_empty():
 		holes.append(_empty_hole())
+	buildings = []
+	for a in d.get("buildings", []):
+		if Buildings.TYPES.has(str(a[0])):
+			buildings.append({"type": str(a[0]), "cell": Vector2i(int(a[1]), int(a[2])), "facing": posmod(int(a[3]), 4)})
+	_reindex_buildings()
 	current = 0
 	changed.emit()
 	return ""
@@ -279,6 +361,12 @@ func build_sample_course() -> void:
 	# Cart paths from each green to the next tee.
 	_paint_path([Vector2(45.5, 28.5), Vector2(47.5, 30.5)], 1.0, T.PATH)
 	_paint_path([Vector2(55.5, 13.5), Vector2(57.5, 10.5)], 1.0, T.PATH)
+
+	buildings = [
+		{"type": "clubhouse", "cell": Vector2i(2, 29), "facing": 1},
+		{"type": "restroom_hut", "cell": Vector2i(50, 27), "facing": 2},
+	]
+	_reindex_buildings()
 
 	holes = [
 		{"tee": Vector2i(5, 38), "cup": Vector2i(42, 26)},
