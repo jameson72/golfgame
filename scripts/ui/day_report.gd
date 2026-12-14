@@ -88,6 +88,53 @@ func show_report(r: Dictionary) -> void:
 	popup_centered()
 
 
+## A summary of several days (from "Run a week"): one line per day, totals,
+## and the comments heard most often over the week.
+func show_week(reports: Array, course) -> void:
+	if reports.is_empty():
+		return
+	title = "Week ending day %d" % reports[-1].day
+	text.text = week_text(reports, course)
+	popup_centered()
+
+
+static func week_text(reports: Array, course) -> String:
+	var s := "[b]Day by day[/b]\n"
+	var visitors := 0
+	var profit := 0
+	var feed := {}
+	for r in reports:
+		visitors += r.visitors
+		profit += r.profit
+		if r.closed:
+			s += "Day %d: closed\n" % r.day
+			continue
+		var col := "lightgreen" if r.profit >= 0 else "salmon"
+		s += "Day %d: %d golfers, happiness %d, pace %s, profit [color=%s]%s$%s[/color]\n" % [
+			r.day, r.visitors, roundi(r.avg_satisfaction), pace_text(r.get("avg_wait", 0.0)).split(",")[0],
+			col, "+" if r.profit >= 0 else "-", _money(absi(r.profit))]
+		for f in r.feed:
+			feed[f[0]] = feed.get(f[0], 0) + f[1]
+	var last: Dictionary = reports[-1]
+	var col := "lightgreen" if profit >= 0 else "salmon"
+	s += "\n[b]Week[/b]\n%d golfers, profit [color=%s]%s$%s[/color]\nBalance %s   Reputation %s (%.1f stars)\n\n" % [
+		visitors, col, "+" if profit >= 0 else "-", _money(absi(profit)), money_text(last.money),
+		stars(last.reputation), last.reputation]
+	if course != null and course.holes.size() > 0:
+		var conds: Array = []
+		for i in course.holes.size():
+			if course.hole_ready(i):
+				conds.append("%d: %d%%" % [i + 1, roundi(course.holes[i].get("condition", 100.0))])
+		s += "[b]Condition now[/b] (hole: %%)\n%s\n\n" % ", ".join(PackedStringArray(conds))
+	if not feed.is_empty():
+		s += "[b]Heard most this week[/b]\n"
+		var keys: Array = feed.keys()
+		keys.sort_custom(func(a, b): return feed[a] > feed[b] or (feed[a] == feed[b] and a < b))
+		for k in keys.slice(0, 8):
+			s += "[i]\"%s\"[/i]  x%d\n" % [k, feed[k]]
+	return s
+
+
 static func stars(v: float) -> String:
 	var full := roundi(v)
 	return "*".repeat(full) + "-".repeat(5 - full)

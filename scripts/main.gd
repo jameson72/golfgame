@@ -224,8 +224,13 @@ func _build_ui() -> void:
 		fee.apply()
 		fee.get_line_edit().release_focus())
 	club_row.add_child(fee)
-	club_row.add_child(VSeparator.new())
-	_add_button(club_row, "Open for a day", _on_open_day)
+	var per_hole := Label.new()
+	per_hole.text = " per hole"
+	club_row.add_child(per_hole)
+	var open_row := HBoxContainer.new()
+	side.add_child(open_row)
+	_add_button(open_row, "Open for a day", _on_open_day)
+	_add_button(open_row, "Run a week", _on_run_week)
 	day_controls = HBoxContainer.new()
 	day_controls.visible = false
 	side.add_child(day_controls)
@@ -742,6 +747,26 @@ func _on_open_day() -> void:
 	crowd.start(report, course)
 
 
+## Seven days at once, no replay: for when the course is set and you want to see
+## how the money, reputation and condition move.
+func _on_run_week() -> void:
+	if busy:
+		return
+	overlay.clear()
+	var reports: Array = []
+	for d in 7:
+		reports.append(club.simulate_day(course, rng))
+	undo_stack.clear()
+	_update_money()
+	_refresh_panels()
+	var profit := 0
+	for r in reports:
+		profit += r.profit
+	_log("\n[b]Week to day %d[/b]: profit %s, reputation %.1f stars." % [
+		reports[-1].day, DayReport.money_text(profit), club.reputation])
+	day_report.show_week(reports, course)
+
+
 func _skip_day_replay() -> void:
 	crowd.stop()
 	_on_day_replay_done()
@@ -755,6 +780,7 @@ func _on_day_replay_done() -> void:
 	busy = false
 	day_controls.visible = false
 	_update_money()
+	_refresh_panels()
 	_log("Day %d over: profit %s$%d, reputation %.1f stars." % [
 		report.day, "+" if report.profit >= 0 else "-", absi(report.profit), report.reputation])
 	day_report.show_report(report)

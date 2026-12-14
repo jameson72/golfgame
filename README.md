@@ -36,7 +36,8 @@ The top bar shows your money, reputation (stars) and the day. Painting terrain c
 golfers of five types arrive (more with more stars and more holes), skip the course if it's too pricey for them,
 play every playable hole, and pay. The end-of-day report shows income, upkeep, profit, a rating per hole, what
 golfers said and how happy each one was. Happiness moves your reputation a little each day. Ctrl+Z refunds an edit.
-While the day runs you watch every golfer play (1x, 3x, 10x, or skip to the report).
+While the day runs you watch every golfer play (1x, 3x, 10x, or skip to the report). **Run a week** plays seven
+days at once without the replay and shows a weekly summary.
 
 Buildings (`scripts/sim/buildings.gd`): clubhouse, pro shop, snack stand, restrooms and cart barn. Each costs money
 and upkeep, makes golfers a bit happier, and most earn money per golfer. Restrooms and snack stands are wanted about
