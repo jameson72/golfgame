@@ -5,7 +5,8 @@ Usage: python3 tools/build_assets.py <design folder> <repo root>
 Ground: the transition tilesets (X to rough, 16 corner masks each) become one atlas,
 assets/tiles/ground_atlas.png, 16 columns x 5 rows of 32x16 diamonds:
   row 0: rough (mask 0 of fairway_rough), drawn under everything
-  rows 1-5: fairway, green, sand, water, cart path overlays, one column per corner mask.
+  rows 1-6: fairway, green, sand, water, cart path, woods floor overlays, one column per corner mask.
+Water also gets assets/tiles/water_anim.png: 4 animation frames (rows) of the water overlay.
 In the overlays every pixel whose colour belongs to the rough palette is made
 transparent, so the layers can be stacked: rough, then fairway, green, sand, water.
 
@@ -19,12 +20,17 @@ import sys
 import numpy as np
 from PIL import Image
 
-LAYERS = ["fairway_rough", "green_rough", "bunker_rough", "water_rough", "path_rough"]
+LAYERS = ["fairway_rough", "green_rough", "bunker_rough", "water_rough", "path_rough", "woods_rough"]
 OBJECTS = [
     "tree_round_a", "tree_round_b", "tree_round_c", "tree_round_d",
     "tree_pine_a", "tree_pine_b",
     "flagstick", "tee_markers_red", "ball", "ball_shadow",
 ]
+UI_FILES = ["ninepatch/%s.png" % n for n in
+            ["panel", "panel_dark", "button_normal", "button_hover", "button_pressed", "bubble", "bubble_tail"]] + \
+           ["icons/icon_%s.png" % n for n in
+            ["rough", "fairway", "green", "bunker", "water", "tree", "path", "tee", "cup",
+             "rotate_left", "rotate_right", "undo", "money"]]
 GOLFER_STRIPS = ["walk", "swing", "putt"]
 DIAGONALS = ["south-east", "south-west", "north-east", "north-west"]
 GOLFER_DIRS = ["south", "south-west", "west", "north-west", "north", "north-east", "east", "south-east"]
@@ -52,6 +58,22 @@ def main(design, repo):
     os.makedirs(out, exist_ok=True)
     Image.fromarray(atlas).save(os.path.join(out, "ground_atlas.png"))
 
+    # Water animation: rows = frames 0-3, columns = corner masks, same keying as above.
+    water = np.zeros((16 * 4, 32 * 16, 4), np.uint8)
+    for f in range(4):
+        for mask in range(1, 16):
+            tile = load(os.path.join(tr, "water_rough", "anim", "water_rough_%02d_f%d.png" % (mask, f)))
+            rgb = tile[..., :3].reshape(-1, 3)
+            is_rough = np.array([tuple(c) in palette for c in rgb.tolist()]).reshape(16, 32)
+            tile[is_rough] = 0
+            water[f * 16:(f + 1) * 16, mask * 32:(mask + 1) * 32] = tile
+    Image.fromarray(water).save(os.path.join(repo, "assets", "tiles", "water_anim.png"))
+
+    out = os.path.join(repo, "assets", "ui")
+    os.makedirs(out, exist_ok=True)
+    for name in UI_FILES:
+        shutil.copy(os.path.join(design, "ui", name), os.path.join(out, os.path.basename(name)))
+
     out = os.path.join(repo, "assets", "objects")
     os.makedirs(out, exist_ok=True)
     for name in OBJECTS:
@@ -64,7 +86,7 @@ def main(design, repo):
         shutil.copy(os.path.join(design, "characters", "golfer_a", "idle_%s.png" % d),
                     os.path.join(out, "idle_%s.png" % d))
     for name in ["celebrate_%s_strip.png" % d for d in DIAGONALS] + \
-            ["frustrated_south-east_strip.png", "frustrated_south-west_strip.png"]:
+            ["frustrated_%s_strip.png" % d for d in DIAGONALS]:
         shutil.copy(os.path.join(design, "characters", "golfer_a", name), os.path.join(out, name))
     for kind in GOLFER_STRIPS:
         for d in DIAGONALS:

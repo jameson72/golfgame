@@ -12,6 +12,15 @@ const Crowd = preload("res://scripts/view/crowd.gd")
 const Scorecard = preload("res://scripts/ui/scorecard.gd")
 const Club = preload("res://scripts/sim/club.gd")
 const DayReport = preload("res://scripts/ui/day_report.gd")
+const PixelTheme = preload("res://scripts/ui/pixel_theme.gd")
+## Toolbar icons, in tool order (terrains, then tee and cup).
+const TOOL_ICONS := [
+	preload("res://assets/ui/icon_rough.png"), preload("res://assets/ui/icon_fairway.png"),
+	preload("res://assets/ui/icon_green.png"), preload("res://assets/ui/icon_bunker.png"),
+	preload("res://assets/ui/icon_water.png"), preload("res://assets/ui/icon_tree.png"),
+	preload("res://assets/ui/icon_path.png"), preload("res://assets/ui/icon_tee.png"),
+	preload("res://assets/ui/icon_cup.png"),
+]
 
 const TOOL_TEE := 7
 const TOOL_CUP := 8
@@ -97,6 +106,7 @@ func _ready() -> void:
 # --- UI ----------------------------------------------------------------------
 
 func _build_ui() -> void:
+	get_tree().root.theme = PixelTheme.make()
 	var layer := CanvasLayer.new()
 	add_child(layer)
 
@@ -113,13 +123,12 @@ func _build_ui() -> void:
 	names.append("Cup")
 	for i in names.size():
 		var b := Button.new()
-		b.text = "%d %s" % [i + 1, names[i]]
+		b.icon = TOOL_ICONS[i]
+		b.tooltip_text = "%d: %s" % [i + 1, names[i]]
 		b.toggle_mode = true
 		b.button_group = group
 		b.focus_mode = Control.FOCUS_NONE
 		b.button_pressed = (i == current_tool)
-		if i < T.COLORS.size():
-			b.icon = _swatch(T.COLORS[i])
 		b.pressed.connect(_select_tool.bind(i))
 		bar.add_child(b)
 		tool_buttons.append(b)
@@ -132,8 +141,9 @@ func _build_ui() -> void:
 	brush_opt.item_selected.connect(func(idx: int) -> void: brush = idx + 1)
 	bar.add_child(brush_opt)
 	bar.add_child(VSeparator.new())
-	_add_button(bar, "Rotate left (Q)", _rotate.bind(-1))
-	_add_button(bar, "Rotate right (E)", _rotate.bind(1))
+	_add_icon_button(bar, preload("res://assets/ui/icon_rotate_left.png"), "Rotate left (Q)", _rotate.bind(-1))
+	_add_icon_button(bar, preload("res://assets/ui/icon_rotate_right.png"), "Rotate right (E)", _rotate.bind(1))
+	_add_icon_button(bar, preload("res://assets/ui/icon_undo.png"), "Undo (Ctrl+Z)", _undo)
 	bar.add_child(VSeparator.new())
 	money_label = Label.new()
 	bar.add_child(money_label)
@@ -142,7 +152,6 @@ func _build_ui() -> void:
 	var side_bg := PanelContainer.new()
 	side_bg.position = Vector2(1130, 44)
 	side_bg.custom_minimum_size = Vector2(266, 600)
-	side_bg.add_theme_stylebox_override("panel", _panel_style())
 	layer.add_child(side_bg)
 	var side := VBoxContainer.new()
 	side.add_theme_constant_override("separation", 6)
@@ -244,22 +253,22 @@ func _build_ui() -> void:
 
 	scorecard = Scorecard.new()
 	scorecard.position = Vector2(4, 652)
-	scorecard.add_theme_stylebox_override("panel", _panel_style())
 	layer.add_child(scorecard)
-
-
-func _panel_style() -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.09, 0.12, 0.1, 0.94)
-	sb.set_corner_radius_all(4)
-	sb.set_content_margin_all(6)
-	return sb
 
 
 func _swatch(c: Color) -> Texture2D:
 	var img := Image.create(12, 12, false, Image.FORMAT_RGBA8)
 	img.fill(c)
 	return ImageTexture.create_from_image(img)
+
+
+func _add_icon_button(parent: Control, icon: Texture2D, tip: String, cb: Callable) -> void:
+	var b := Button.new()
+	b.icon = icon
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(cb)
+	parent.add_child(b)
 
 
 func _add_button(parent: Control, text: String, cb: Callable) -> void:

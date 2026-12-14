@@ -14,9 +14,15 @@ const TILE_W := 32.0 # isometric diamond width in pixels
 const TILE_H := 16.0 # isometric diamond height in pixels
 
 const ATLAS = preload("res://assets/tiles/ground_atlas.png")
+## Four frames of the water overlay (rows), same columns as the atlas.
+const WATER_ANIM = preload("res://assets/tiles/water_anim.png")
+const WATER_ROW := 4
+const WATER_FPS := 4.0
 ## Overlay layers in drawing order: atlas row, and which terrains switch the corner on.
-## The fairway layer also runs under greens, so greens get a fairway apron.
+## Woods (the floor under trees) go first. The fairway layer also runs under
+## greens, so greens get a fairway apron. Water is drawn from WATER_ANIM.
 const LAYERS := [
+	[6, [T.TREES]],
 	[1, [T.FAIRWAY, T.GREEN]],
 	[2, [T.GREEN]],
 	[3, [T.SAND]],
@@ -34,6 +40,22 @@ var rotation_steps := 0:
 
 ## Emitted after the view turns, so layers drawn on top can rebuild.
 signal rotated
+
+
+var water_frame := 0
+var _water_clock := 0.0
+var _has_water := false
+
+
+func _process(delta: float) -> void:
+	# Only redraw for the water animation when there is water to animate.
+	if not _has_water:
+		return
+	_water_clock += delta
+	if _water_clock >= 1.0 / WATER_FPS:
+		_water_clock = 0.0
+		water_frame = (water_frame + 1) % 4
+		queue_redraw()
 
 
 func set_course(c) -> void:
@@ -127,6 +149,8 @@ func _draw() -> void:
 			var top := iso(Vector2(a, b))
 			draw_texture_rect_region(ATLAS, Rect2(top - Vector2(TILE_W * 0.5, 0), Vector2(TILE_W, TILE_H)), rough_src)
 
+	_has_water = course.tiles.has(T.WATER)
+
 	# Cache terrain per view cell, padded by one so lookups past the edge read -1.
 	var grid := PackedInt32Array()
 	grid.resize((vw + 2) * (vh + 2))
@@ -156,7 +180,10 @@ func _draw() -> void:
 				if mask == 0:
 					continue
 				var top := iso(Vector2(i - 0.5, j - 0.5))
-				draw_texture_rect_region(ATLAS,
-					Rect2(top - Vector2(TILE_W * 0.5, 0), Vector2(TILE_W, TILE_H)),
-					Rect2(mask * TILE_W, row * TILE_H, TILE_W, TILE_H))
+				var dest := Rect2(top - Vector2(TILE_W * 0.5, 0), Vector2(TILE_W, TILE_H))
+				if row == WATER_ROW:
+					draw_texture_rect_region(WATER_ANIM, dest,
+						Rect2(mask * TILE_W, water_frame * TILE_H, TILE_W, TILE_H))
+				else:
+					draw_texture_rect_region(ATLAS, dest, Rect2(mask * TILE_W, row * TILE_H, TILE_W, TILE_H))
 

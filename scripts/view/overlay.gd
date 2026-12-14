@@ -5,6 +5,8 @@ extends Node2D
 const BALL = preload("res://assets/objects/ball.png")
 const BALL_SHADOW = preload("res://assets/objects/ball_shadow.png")
 const CharacterSprites = preload("res://scripts/view/character_sprites.gd")
+const BUBBLE = preload("res://assets/ui/bubble.png")
+const BUBBLE_TAIL = preload("res://assets/ui/bubble_tail.png")
 ## Feet of a 48px idle frame, used to place the thought bubble.
 const GOLFER_FEET := Vector2(24, 46)
 
@@ -168,17 +170,18 @@ static func draw_thought(ci: CanvasItem, anchor: Vector2, text: String, alpha: f
 	var w := 0.0
 	for l in lines:
 		w = maxf(w, font.get_string_size(l, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x)
-	var box := Rect2(anchor + Vector2(-w * 0.5 - 6, -lh * lines.size() - 14), Vector2(w + 12, lh * lines.size() + 6))
-	var bg := Color(1, 1, 1, 0.92 * alpha)
-	var edge := Color(0.1, 0.1, 0.1, alpha)
-	ci.draw_rect(box, bg)
-	ci.draw_rect(box, edge, false, 1.0)
-	# Little trail of circles down to the golfer's head, like a thought.
-	ci.draw_circle(anchor + Vector2(0, -5), 2.5, bg)
-	ci.draw_arc(anchor + Vector2(0, -5), 2.5, 0, TAU, 10, edge, 1.0)
-	ci.draw_circle(anchor + Vector2(2, 0), 1.5, bg)
+	var pad := 7.0
+	var box := Rect2(anchor + Vector2(-w * 0.5 - pad, -lh * lines.size() - 2 * pad - 10),
+		Vector2(w + 2 * pad, lh * lines.size() + 2 * pad))
+	var sb := StyleBoxTexture.new()
+	sb.texture = BUBBLE
+	sb.set_texture_margin_all(9)
+	sb.modulate_color = Color(1, 1, 1, alpha)
+	ci.draw_style_box(sb, box)
+	# Two small circles leading down to the golfer's head, like a thought.
+	ci.draw_texture(BUBBLE_TAIL, anchor + Vector2(-8, -12), Color(1, 1, 1, alpha))
 	for i in lines.size():
-		ci.draw_string(font, box.position + Vector2(6, 3 + lh * (i + 1) - font.get_descent(size)),
+		ci.draw_string(font, box.position + Vector2(pad, pad + lh * (i + 1) - font.get_descent(size)),
 			lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color(0.1, 0.1, 0.1, alpha))
 
 
