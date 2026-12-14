@@ -1,35 +1,104 @@
-# Golf Course Builder Prototype (Godot 4)
+# Golf course builder (working title)
 
-A first playable prototype of an original golf course building and management sim.
-2D isometric view, placeholder art drawn in code, no external assets.
+An original golf course building and management sim made with Godot 4.
+You design the holes; simulated golfers play them and tell you what they think.
+2D isometric pixel art (made with PixelLab), with a view you can turn a quarter at a time.
+
+![Screenshot](screenshot.png)
+
+New to Godot or git? Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 
 ## Run it
-1. Install Godot 4.3 or newer (standard build, not .NET).
+1. Install Godot **4.3** or newer (the standard build, not .NET).
 2. In the Godot Project Manager choose **Import**, pick this folder's `project.godot`, then press **Run** (F5).
 
 ## Controls
-- Toolbar or keys 1 to 8: Rough, Fairway, Green, Sand, Water, Trees, Tee, Cup
-- Left drag: paint terrain, or click to place the tee or cup
-- Right drag: erase back to rough
-- Middle drag or WASD / arrows: pan. Mouse wheel: zoom
-- **Play hole** (or Space): one golfer plays the hole with animated shots
-- **Sim 50 golfers**: plays the hole 50 times instantly and reports the scoring average
-- Skill slider: beginner to expert
+| Input | Does |
+| --- | --- |
+| Keys 1 to 9 or the toolbar | Rough, Fairway, Green, Sand, Water, Trees, Path, Tee, Cup |
+| Key 0, or pick from the building list | Build: click to place, right-click to remove (half refund), R turns it |
+| Left drag | Paint terrain, or click to place the tee or cup of the current hole |
+| Right drag | Erase back to rough |
+| Middle drag, WASD or arrows | Pan |
+| Mouse wheel | Zoom |
+| Q / E | Rotate the view a quarter turn |
+| ] / [ or the toolbar | Raise / lower ground under the brush (right-click does the opposite) |
+| \\ or the toolbar | Level ground: drag to flatten to the height where you started |
+| Ctrl+Z | Undo the last edit |
+| Space | Play the current hole |
+
+Side panel: pick the hole with `<` and `>`, add one with `+`, remove the current one with `-`.
+**Play hole** and **Play round** animate one golfer. **Sim 50** plays every hole 50 times instantly and fills the
+Average row of the scorecard. **Save** and **Load** use one slot for the course and the club, `user://course.json`
+(on Windows that is `%APPDATA%\Godot\app_userdata\Golf Course Builder Prototype\`).
+
+## Running the club
+The top bar shows your money, reputation (stars) and the day. Painting terrain costs money (see `BUILD_COST` in
+`scripts/sim/club.gd`); tick **Sandbox** to build for free. Set the green fee per hole and press **Open for a day**:
+golfers of five types arrive (more with more stars and more holes), skip the course if it's too pricey for them,
+play every playable hole, and pay. The end-of-day report shows income, upkeep, profit, a rating per hole, what
+golfers said and how happy each one was. Happiness moves your reputation a little each day. Ctrl+Z refunds an edit.
+While the day runs you watch every golfer play (1x, 3x, 10x, or skip to the report). **Run a week** plays seven
+days at once without the replay and shows a weekly summary.
+
+Buildings (`scripts/sim/buildings.gd`): clubhouse, pro shop, snack stand, restrooms and cart barn. Each costs money
+and upkeep, makes golfers a bit happier, and most earn money per golfer. Restrooms and snack stands are wanted about
+every 6 holes; a 6+ hole course with no restrooms, or a 9+ hole course with nowhere to eat, gets complaints.
+Balls stop against buildings the way they do against trees.
+Decor (bench, flower bed, fountain, ball washer) is placed with the same Build tool. It costs little and makes
+the holes it stands near prettier, which golfers who like scenery enjoy.
+
+**Goals** (top bar) lists twelve things to aim for, from finishing a first hole to an 18-hole, 4-star club, each
+with a cash reward (`scripts/sim/goals.gd`). Loading a sample course or building in Sandbox doesn't earn them.
+
+**Sample** offers a 3-hole starter course and a 9-hole showcase course (island green, dogleg, reachable par 5 and
+more). The day report ends with a tip when something needs attention.
+
+Pace of play (`scripts/sim/day_timeline.gd`): golfers tee off a few seconds apart, and a golfer who reaches a tee
+before the group ahead has moved on waits beside it. Waiting costs happiness (more for impatient golfers), so a
+busy, popular course gets slower and grumpier. The day report rates the pace. The same timeline drives the replay.
+
+Staff and course condition: every hole has a condition from 0 to 100% (shown under the hole name). Each round
+played wears it down, and worn holes make putting harder and golfers grumpier. Greenskeepers ($30 a day) restore
+the worst holes first; you start with one. Marshals ($25 a day) keep golfers moving, so there is less waiting on
+tees. Both walk the course during the day replay. Wages, wear and repair rates are GUESSES in `scripts/sim/club.gd`.
+
+Memberships: set **Member dues** (per week) above 0 to offer them. A very happy visitor may join if the dues are
+worth it for the rounds they'd play. Members pay dues every week instead of green fees, play often, and cancel if
+the course gets worn or slow. A cart barn lets golfers ride, so everyone gets round a bit faster.
+
+Hole design traits (`scripts/sim/hole_traits.gd`): the game reads each hole's shape and tags it, for example
+island green, water to carry, dogleg, bunkered green, tree-lined, risk and reward, or wide open. Traits show under
+the hole name. Each golfer type likes some and dislikes others (a touring pro loves an island green, a weekend
+duffer dreads it), and the report names a signature hole when one stands out.
 
 ## How the golfer plays
-- Each tile is 10 yards. Par comes from hole length (up to 250 yds par 3, up to 470 par 4, else par 5).
+- Each tile is 10 yards. Par comes from straight-line hole length (up to 250 yds par 3, up to 470 par 4, else par 5).
 - Before each shot the golfer looks at a fan of possible landing spots and picks the one that leaves the
   shortest distance to the cup, plus a cost for the terrain around that spot (water and trees cost most).
-- The lie changes the shot: rough, sand and trees cut distance and add spread.
+- The lie changes the shot: rough, sand, trees and paths cut distance and add spread.
 - Water and out of bounds cost a penalty stroke. Water drops the ball back where it crossed in.
-- On the green the golfer putts, with make chance falling off with distance.
+- On the green the golfer putts, with the make chance falling off with distance.
+- After each hole the golfer shares one thought (`scripts/sim/thoughts.gd`), the first step towards golfer feedback.
+
+## Code layout
+| Folder | What lives there |
+| --- | --- |
+| `scripts/sim/` | Rules and data, no drawing: terrain table, course grid and holes, golfer simulation, thoughts, golfer types, buildings, the day timeline (who walks where, who waits), the club (money, fees, upkeep, reputation, a simulated day) |
+| `scripts/view/` | Drawing: the course (tiles, trees, flags, rotation) and the overlay (golfer, ball, trails, thought bubble) |
+| `scripts/ui/` | The scorecard and the end-of-day report |
+| `scripts/main.gd` | The main scene: toolbar, side panel, input, camera, animation |
+| `assets/` | Pixel art used by the game, built from the design folder by `tools/build_assets.py` (see `assets/README.md`) |
+| `tests/` | Headless tests (see `tests/README.md`) |
 
 ## Design guesses to revisit
-All numbers in `scripts/terrain.gd` and `scripts/golfer_sim.gd` are first-pass tuning.
-Balls currently fly over trees (no blocked shots), there is no wind or slope, and there is one hole only.
+All numbers in `scripts/sim/terrain.gd` and `scripts/sim/golfer_sim.gd` are first-pass tuning, and golfers
+currently score better than real golfers would (run the tests to see averages per skill).
+Balls fly over trees and there is no wind.
 
-## Files
-- `scripts/course.gd`: tile map, isometric drawing, sample hole
-- `scripts/golfer_sim.gd`: shot selection and simulation (no drawing)
-- `scripts/overlay.gd`: ball, golfer and shot trails
-- `scripts/main.gd`: UI, camera, input, animation
+## Hills
+Every grid corner has a height from 0 to 12 steps (1 step = 3 yards up, 8 px on screen). Neighbouring corners
+differ by at most one step, so raising a spot builds a smooth slope around it. Moving earth costs money per step.
+Uphill shots play longer and downhill shorter (the status bar shows "plays N"), balls roll downhill, putts
+break on sloping greens, walking uphill is slower, water stays flat and buildings need level ground.
+Hole traits now include elevated tee, uphill hole and sloping green.

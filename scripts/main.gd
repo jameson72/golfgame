@@ -1,21 +1,66 @@
-## Main scene: builds the UI, handles painting and camera, and plays holes.
+## Main scene: builds the UI, handles painting, camera and rotation, and plays holes.
 extends Node2D
 
-const T = preload("res://scripts/terrain.gd")
-const CourseScript = preload("res://scripts/course.gd")
-const OverlayScript = preload("res://scripts/overlay.gd")
-const GolferSim = preload("res://scripts/golfer_sim.gd")
+const T = preload("res://scripts/sim/terrain.gd")
+const CourseData = preload("res://scripts/sim/course_data.gd")
+const GolferSim = preload("res://scripts/sim/golfer_sim.gd")
+const Thoughts = preload("res://scripts/sim/thoughts.gd")
+const CourseView = preload("res://scripts/view/course_view.gd")
+const OverlayScript = preload("res://scripts/view/overlay.gd")
+const ObjectsLayer = preload("res://scripts/view/objects_layer.gd")
+const Crowd = preload("res://scripts/view/crowd.gd")
+const Scorecard = preload("res://scripts/ui/scorecard.gd")
+const Club = preload("res://scripts/sim/club.gd")
+const HoleTraits = preload("res://scripts/sim/hole_traits.gd")
+const DayReport = preload("res://scripts/ui/day_report.gd")
+const PixelTheme = preload("res://scripts/ui/pixel_theme.gd")
+const Buildings = preload("res://scripts/sim/buildings.gd")
+const Goals = preload("res://scripts/sim/goals.gd")
+## Toolbar icons, in tool order (terrains, then tee and cup).
+const TOOL_ICONS := [
+	preload("res://assets/ui/icon_rough.png"), preload("res://assets/ui/icon_fairway.png"),
+	preload("res://assets/ui/icon_green.png"), preload("res://assets/ui/icon_bunker.png"),
+	preload("res://assets/ui/icon_water.png"), preload("res://assets/ui/icon_tree.png"),
+	preload("res://assets/ui/icon_path.png"), preload("res://assets/ui/icon_tee.png"),
+	preload("res://assets/ui/icon_cup.png"), preload("res://assets/ui/icon_building.png"),
+	preload("res://assets/ui/icon_raise.png"), preload("res://assets/ui/icon_lower.png"),
+	preload("res://assets/ui/icon_level.png"),
+]
 
-const TOOL_TEE := 6
-const TOOL_CUP := 7
+const TOOL_TEE := 7
+const TOOL_CUP := 8
+const TOOL_BUILD := 9
+## Ground height tools: raise or lower the brush one step per click, or drag to
+## level ground to the height where the drag started.
+const TOOL_RAISE := 10
+const TOOL_LOWER := 11
+const TOOL_LEVEL := 12
 const PAN_SPEED := 700.0
+const SAVE_PATH := "user://course.json"
+const SIM_COUNT := 50
+## Screen area the side panel, toolbar and scorecard leave free for the course.
+const VIEW_FREE := Rect2(0, 40, 1125, 605)
 
-var course: Node2D
+var course = CourseData.new()
+var club = Club.new()
+## Sandbox: building is free (pure course design).
+var sandbox := false
+## Warn about money once per paint stroke, not on every tile.
+var warned_money := false
+var view: Node2D
 var overlay: Node2D
+var objects: Node2D
+var crowd: Node2D
+## The report of the day being replayed, shown when the replay ends.
+var pending_report: Dictionary = {}
+var day_controls: HBoxContainer
+var camera_tween: Tween
 var camera: Camera2D
 var rng := RandomNumberGenerator.new()
 
 var current_tool: int = T.FAIRWAY
+var build_type: String = Buildings.ORDER[0]
+var build_facing := 1
 var brush := 1
 var painting := false
 var erasing := false
@@ -23,39 +68,75 @@ var panning := false
 var busy := false
 var skill := 0.5
 
+## Last animated golfer's score per hole, and average from the last batch (null = none).
+var last_scores: Array = []
+## Snapshots of the course (to_dict) taken before each edit, newest last.
+var undo_stack: Array = []
+const UNDO_LIMIT := 40
+var averages: Array = []
+
 var tool_buttons: Array = []
 var status_label: Label
+var hole_label: Label
 var log_label: RichTextLabel
 var skill_label: Label
+var scorecard: PanelContainer
+var money_label: Label
+var fee_box: SpinBox
+var staff_boxes := {} # STAFF id -> SpinBox
+var dues_box: SpinBox
+## Height the Level tool drags the ground to (-1 until the drag starts).
+var level_height := -1
+## True while a sample course or save is being loaded, so goals aren't paid for it.
+var suppress_goals := false
+var goals_dialog: AcceptDialog
+var day_report: AcceptDialog
 
 
 func _ready() -> void:
 	rng.randomize()
-	RenderingServer.set_default_clear_color(Color("1b2a1d"))
-	course = CourseScript.new()
-	add_child(course)
+	RenderingServer.set_default_clear_color(Color("101a14"))
+	view = CourseView.new()
+	add_child(view)
+	view.set_course(course)
+	objects = ObjectsLayer.new()
+	add_child(objects)
 	overlay = OverlayScript.new()
-	overlay.course = course
+	overlay.view = view
+	overlay.objects = objects
 	add_child(overlay)
+	objects.setup(view, overlay)
+	crowd = Crowd.new()
+	add_child(crowd)
+	crowd.setup(view, objects)
+	objects.crowd = crowd
+	crowd.finished.connect(_on_day_replay_done)
 	camera = Camera2D.new()
-	camera.zoom = Vector2(0.88, 0.88)
-	camera.position = course.map_center_screen() + Vector2(150, -20)
+	camera.zoom = Vector2(1.6, 1.6)
 	add_child(camera)
 	camera.make_current()
-	course.build_sample_hole()
+	course.changed.connect(_on_course_changed)
 	_build_ui()
-	_update_status()
-	_log("[b]Welcome![/b] Paint terrain, place a tee and a cup, then press [b]Play hole[/b].")
+	suppress_goals = true
+	course.build_sample_course()
+	Goals.mark_met_without_reward(club, course)
+	suppress_goals = false
+	_focus_hole(0, false)
+	_log("[b]Welcome![/b] Paint terrain, place tees and cups, then press [b]Play round[/b].")
+	_log("Q and E rotate the view.")
+	_log("Set a green fee and press [b]Open for a day[/b] to let the public play. Building costs money unless Sandbox is on.")
+	_log("Play wears the greens: keep enough greenskeepers. [b]Goals[/b] (top bar) suggests what to aim for.")
+	_update_money()
 
 
 # --- UI ----------------------------------------------------------------------
 
 func _build_ui() -> void:
+	get_tree().root.theme = PixelTheme.make()
 	var layer := CanvasLayer.new()
 	add_child(layer)
 
 	var top := PanelContainer.new()
-	top.position = Vector2(0, 0)
 	top.custom_minimum_size = Vector2(1400, 0)
 	layer.add_child(top)
 	var bar := HBoxContainer.new()
@@ -66,19 +147,30 @@ func _build_ui() -> void:
 	var names: Array = T.NAMES.duplicate()
 	names.append("Tee")
 	names.append("Cup")
+	names.append("Build (0, R turns)")
+	names.append("Raise ground (])")
+	names.append("Lower ground ([)")
+	names.append("Level ground (\\)")
 	for i in names.size():
 		var b := Button.new()
-		b.text = "%d %s" % [i + 1, names[i]]
+		b.icon = TOOL_ICONS[i]
+		b.tooltip_text = ("%d: %s" % [(i + 1) % 10, names[i]]) if i < 10 else names[i]
 		b.toggle_mode = true
 		b.button_group = group
 		b.focus_mode = Control.FOCUS_NONE
 		b.button_pressed = (i == current_tool)
-		if i < T.COLORS.size():
-			b.icon = _swatch(T.COLORS[i])
 		b.pressed.connect(_select_tool.bind(i))
 		bar.add_child(b)
 		tool_buttons.append(b)
 
+	var build_opt := OptionButton.new()
+	build_opt.focus_mode = Control.FOCUS_NONE
+	for id in Buildings.ORDER:
+		build_opt.add_item("%s $%d" % [Buildings.TYPES[id].name, Buildings.TYPES[id].cost])
+	build_opt.item_selected.connect(func(idx: int) -> void:
+		build_type = Buildings.ORDER[idx]
+		_select_tool(TOOL_BUILD))
+	bar.add_child(build_opt)
 	bar.add_child(VSeparator.new())
 	var brush_opt := OptionButton.new()
 	brush_opt.focus_mode = Control.FOCUS_NONE
@@ -86,24 +178,154 @@ func _build_ui() -> void:
 		brush_opt.add_item("Brush %d" % s)
 	brush_opt.item_selected.connect(func(idx: int) -> void: brush = idx + 1)
 	bar.add_child(brush_opt)
-	_add_button(bar, "Sample hole", _on_sample)
-	_add_button(bar, "Clear", _on_clear)
 	bar.add_child(VSeparator.new())
-	_add_button(bar, "Play hole", _on_play)
-	_add_button(bar, "Sim 50 golfers", _on_sim_many)
+	_add_icon_button(bar, preload("res://assets/ui/icon_rotate_left.png"), "Rotate left (Q)", _rotate.bind(-1))
+	_add_icon_button(bar, preload("res://assets/ui/icon_rotate_right.png"), "Rotate right (E)", _rotate.bind(1))
+	_add_icon_button(bar, preload("res://assets/ui/icon_undo.png"), "Undo (Ctrl+Z)", _undo)
+	bar.add_child(VSeparator.new())
+	money_label = Label.new()
+	bar.add_child(money_label)
+	bar.add_child(VSeparator.new())
+	_add_button(bar, "Goals", _show_goals)
 
+	# Side panel.
 	var side_bg := PanelContainer.new()
-	side_bg.position = Vector2(1140, 44)
-	side_bg.custom_minimum_size = Vector2(256, 750)
+	side_bg.position = Vector2(1130, 44)
+	side_bg.custom_minimum_size = Vector2(266, 600)
 	layer.add_child(side_bg)
 	var side := VBoxContainer.new()
 	side.add_theme_constant_override("separation", 6)
 	side_bg.add_child(side)
 
+	var hole_row := HBoxContainer.new()
+	side.add_child(hole_row)
+	_add_button(hole_row, "<", _change_hole.bind(-1))
+	hole_label = Label.new()
+	hole_label.custom_minimum_size = Vector2(110, 0)
+	hole_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hole_row.add_child(hole_label)
+	_add_button(hole_row, ">", _change_hole.bind(1))
+	_add_button(hole_row, "+", _on_add_hole)
+	_add_button(hole_row, "-", _on_remove_hole)
+
 	status_label = Label.new()
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status_label.custom_minimum_size = Vector2(240, 0)
+	status_label.custom_minimum_size = Vector2(250, 0)
 	side.add_child(status_label)
+
+	var course_row := HBoxContainer.new()
+	side.add_child(course_row)
+	var sample_button := Button.new()
+	sample_button.text = "Sample"
+	sample_button.focus_mode = Control.FOCUS_NONE
+	sample_button.tooltip_text = "Load a ready-made course"
+	var sample_menu := PopupMenu.new()
+	sample_menu.add_item("3-hole starter course", 0)
+	sample_menu.add_item("9-hole showcase course", 1)
+	sample_menu.id_pressed.connect(_on_sample)
+	sample_button.add_child(sample_menu)
+	sample_button.pressed.connect(func() -> void:
+		sample_menu.position = Vector2i(sample_button.get_screen_position() + Vector2(0, sample_button.size.y))
+		sample_menu.popup())
+	course_row.add_child(sample_button)
+	_add_button(course_row, "Clear", _on_clear)
+	_add_button(course_row, "Save", _on_save)
+	_add_button(course_row, "Load", _on_load)
+
+	var play_row := HBoxContainer.new()
+	side.add_child(play_row)
+	_add_button(play_row, "Play hole", _on_play_hole)
+	_add_button(play_row, "Play round", _on_play_round)
+	_add_button(play_row, "Sim %d" % SIM_COUNT, _on_sim_many)
+
+	var club_row := HBoxContainer.new()
+	side.add_child(club_row)
+	var fee_label := Label.new()
+	fee_label.text = "Fee $"
+	fee_label.tooltip_text = "Green fee per hole"
+	club_row.add_child(fee_label)
+	var fee := SpinBox.new()
+	fee_box = fee
+	fee.min_value = 0
+	fee.max_value = 100
+	fee.value = club.green_fee_per_hole
+	fee.focus_mode = Control.FOCUS_NONE
+	fee.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	fee.value_changed.connect(func(v: float) -> void:
+		club.green_fee_per_hole = int(v)
+		_update_money())
+	# Enter applies the typed fee and hands the keyboard back to the game.
+	fee.get_line_edit().text_submitted.connect(func(_t: String) -> void:
+		fee.apply()
+		fee.get_line_edit().release_focus())
+	club_row.add_child(fee)
+	var per_hole := Label.new()
+	per_hole.text = " per hole"
+	club_row.add_child(per_hole)
+	var dues_row := HBoxContainer.new()
+	side.add_child(dues_row)
+	var dues_label := Label.new()
+	dues_label.text = "Member dues $"
+	dues_label.tooltip_text = "Weekly membership dues. 0 = no memberships. Very happy visitors may join if the dues\nare worth it to them; members pay every week instead of green fees, play often,\nand cancel if the course is worn or slow."
+	dues_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	dues_row.add_child(dues_label)
+	dues_box = SpinBox.new()
+	dues_box.min_value = 0
+	dues_box.max_value = 1000
+	dues_box.step = 5
+	dues_box.value = club.membership_dues
+	dues_box.tooltip_text = dues_label.tooltip_text
+	dues_box.focus_mode = Control.FOCUS_NONE
+	dues_box.get_line_edit().focus_mode = Control.FOCUS_NONE
+	dues_box.value_changed.connect(func(v: float) -> void:
+		club.membership_dues = int(v)
+		_update_money())
+	dues_row.add_child(dues_box)
+	var per_week := Label.new()
+	per_week.text = " /wk"
+	dues_row.add_child(per_week)
+	var open_row := HBoxContainer.new()
+	side.add_child(open_row)
+	_add_button(open_row, "Open for a day", _on_open_day)
+	_add_button(open_row, "Run a week", _on_run_week)
+	day_controls = HBoxContainer.new()
+	day_controls.visible = false
+	side.add_child(day_controls)
+	var speed_label := Label.new()
+	speed_label.text = "Speed"
+	day_controls.add_child(speed_label)
+	for sp in [1, 3, 10]:
+		_add_button(day_controls, "%dx" % sp, func() -> void: crowd.speed = sp)
+	_add_button(day_controls, "Skip to report", _skip_day_replay)
+	for id in Club.STAFF:
+		var info: Dictionary = Club.STAFF[id]
+		var staff_row := HBoxContainer.new()
+		side.add_child(staff_row)
+		var lbl := Label.new()
+		lbl.text = info.label
+		lbl.custom_minimum_size.x = 125
+		lbl.tooltip_text = "%s: %s $%d a day each, paid with the upkeep." % [info.label, info.blurb, info.wage]
+		lbl.mouse_filter = Control.MOUSE_FILTER_STOP
+		staff_row.add_child(lbl)
+		var box := SpinBox.new()
+		box.min_value = 0
+		box.max_value = Club.MAX_STAFF
+		box.value = club.staff.get(id, 0)
+		box.tooltip_text = lbl.tooltip_text
+		box.focus_mode = Control.FOCUS_NONE
+		box.get_line_edit().focus_mode = Control.FOCUS_NONE
+		box.value_changed.connect(func(v: float) -> void:
+			club.set_staff(id, int(v))
+			_update_money())
+		staff_row.add_child(box)
+		staff_boxes[id] = box
+	var sandbox_box := CheckBox.new()
+	sandbox_box.text = "Sandbox (free building)"
+	sandbox_box.focus_mode = Control.FOCUS_NONE
+	sandbox_box.toggled.connect(func(on: bool) -> void:
+		sandbox = on
+		_update_money())
+	side.add_child(sandbox_box)
 
 	skill_label = Label.new()
 	side.add_child(skill_label)
@@ -122,21 +344,37 @@ func _build_ui() -> void:
 	log_label = RichTextLabel.new()
 	log_label.bbcode_enabled = true
 	log_label.scroll_following = true
-	log_label.custom_minimum_size = Vector2(240, 480)
+	log_label.custom_minimum_size = Vector2(250, 330)
 	log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	side.add_child(log_label)
 
 	var help := Label.new()
-	help.text = "Left drag: paint / place\nRight drag: erase to rough\nMiddle drag or WASD: pan\nWheel: zoom   Space: play"
-	help.add_theme_font_size_override("font_size", 12)
+	help.text = "Keys 1-9, 0: tools   R: turn building\nLeft drag: paint / place   Right drag: erase\nMiddle drag or WASD: pan   Wheel: zoom\nQ / E: rotate   Ctrl+Z: undo   Space: play hole\n] / [: raise / lower ground   \\: level ground"
+	help.add_theme_font_size_override("font_size", 11)
 	help.modulate = Color(1, 1, 1, 0.7)
 	side.add_child(help)
+
+	day_report = DayReport.new()
+	layer.add_child(day_report)
+
+	scorecard = Scorecard.new()
+	scorecard.position = Vector2(4, 652)
+	layer.add_child(scorecard)
 
 
 func _swatch(c: Color) -> Texture2D:
 	var img := Image.create(12, 12, false, Image.FORMAT_RGBA8)
 	img.fill(c)
 	return ImageTexture.create_from_image(img)
+
+
+func _add_icon_button(parent: Control, icon: Texture2D, tip: String, cb: Callable) -> void:
+	var b := Button.new()
+	b.icon = icon
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(cb)
+	parent.add_child(b)
 
 
 func _add_button(parent: Control, text: String, cb: Callable) -> void:
@@ -163,23 +401,139 @@ func _select_tool(i: int) -> void:
 	tool_buttons[i].button_pressed = true
 
 
-func _update_status() -> void:
-	if not course.has_hole():
-		status_label.text = "Place a tee (7) and a cup (8) to make a hole."
+func _on_course_changed() -> void:
+	# Any edit makes old scores stale.
+	last_scores.resize(course.hole_count())
+	last_scores.fill(null)
+	averages.resize(course.hole_count())
+	averages.fill(null)
+	_refresh_panels()
+	if not suppress_goals and not busy:
+		_check_goals({})
+
+
+func _refresh_panels() -> void:
+	if hole_label == null:
 		return
-	var text := "Hole: %d yards, par %d" % [course.hole_yards(), course.par()]
-	if course.get_cell(course.cup) != T.GREEN:
-		text += "\nThe cup must sit on a green."
-	status_label.text = text
+	var i: int = course.current
+	hole_label.text = "Hole %d of %d" % [i + 1, course.hole_count()]
+	var problem: String = course.hole_problem(i)
+	if not course.hole_ready(i):
+		status_label.text = "Place a tee (8) and a cup (9) for this hole."
+	else:
+		var yards: int = course.hole_yards_of(i)
+		var plays: int = course.plays_like_of(i)
+		var plays_note := " (plays %d)" % plays if absi(plays - yards) >= 5 else ""
+		status_label.text = "%d yards%s, par %d, condition %d%%" % [yards, plays_note, course.par_of(i),
+			roundi(course.holes[i].get("condition", 100.0))]
+		var traits: Array = HoleTraits.traits_of(course, i)
+		if not traits.is_empty():
+			status_label.text += "\n" + ", ".join(PackedStringArray(HoleTraits.names(traits)))
+		if problem != "":
+			status_label.text += "\nThe " + problem + "."
+	var yards: Array = []
+	var pars: Array = []
+	for h in course.hole_count():
+		yards.append(course.hole_yards_of(h) if course.hole_ready(h) else 0)
+		pars.append(course.par_of(h) if course.hole_ready(h) else 0)
+	scorecard.refresh(yards, pars, last_scores, averages, i)
+	objects.queue_redraw()
+
+
+func _update_money() -> void:
+	if money_label == null:
+		return
+	var cost_note := "  (sandbox: building is free)" if sandbox else ""
+	var members := "   %d members" % club.members.size() if club.membership_dues > 0 or not club.members.is_empty() else ""
+	money_label.text = "%s   %s %.1f stars   Day %d%s%s" % [
+		DayReport.money_text(club.money), DayReport.stars(club.reputation), club.reputation, club.day, members, cost_note]
 
 
 func _log(text: String) -> void:
 	log_label.append_text(text + "\n")
 
 
+# --- Camera and rotation -----------------------------------------------------
+
+func _rotate(dir: int) -> void:
+	# Keep the tile at the centre of the screen in the centre after turning.
+	var moving := camera_tween != null and camera_tween.is_valid() and camera_tween.is_running()
+	if moving:
+		# A focus move was under way: redo it for the new view instead.
+		camera_tween.kill()
+		view.rotation_steps += dir
+		_focus_hole(course.current, false)
+	else:
+		var center_tile: Vector2 = view.screen_to_tile(camera.position)
+		view.rotation_steps += dir
+		camera.position = view.tile_to_screen(center_tile)
+	overlay.queue_redraw()
+
+
+## Centre the camera between the tee and cup of hole i.
+func _focus_hole(i: int, smooth: bool = true) -> void:
+	var target: Vector2
+	var zoom := 1.0
+	if course.hole_ready(i):
+		var h: Dictionary = course.holes[i]
+		var a: Vector2 = view.tile_to_screen(course.cell_center(h.tee))
+		var b: Vector2 = view.tile_to_screen(course.cell_center(h.cup))
+		target = (a + b) * 0.5
+		# Fit the hole, with a margin, into the part of the screen the panels leave free.
+		var extent := (a - b).abs() + Vector2(160, 140)
+		zoom = clampf(minf(VIEW_FREE.size.x / extent.x, VIEW_FREE.size.y / extent.y), 0.7, 2.0)
+	else:
+		target = view.map_center_screen()
+	# Offset so the hole sits in the middle of the free area, not under the side panel.
+	var screen_mid := get_viewport_rect().size * 0.5
+	target -= (VIEW_FREE.get_center() - screen_mid) / zoom
+	if camera_tween != null and camera_tween.is_valid():
+		camera_tween.kill()
+	if smooth:
+		var tw := create_tween().set_parallel()
+		camera_tween = tw
+		tw.tween_property(camera, "position", target, 0.6).set_trans(Tween.TRANS_SINE)
+		tw.tween_property(camera, "zoom", Vector2(zoom, zoom), 0.6).set_trans(Tween.TRANS_SINE)
+		await tw.finished
+	else:
+		camera.position = target
+		camera.zoom = Vector2(zoom, zoom)
+
+
+func _change_hole(dir: int) -> void:
+	if busy:
+		return
+	course.current = posmod(course.current + dir, course.hole_count())
+	overlay.clear()
+	_refresh_panels()
+	_focus_hole(course.current)
+
+
+func _on_add_hole() -> void:
+	if busy:
+		return
+	if course.hole_count() >= CourseData.MAX_HOLES:
+		_log("[color=orange]A course can have at most %d holes.[/color]" % CourseData.MAX_HOLES)
+		return
+	_push_undo()
+	course.add_hole()
+	_select_tool(TOOL_TEE)
+	_log("Hole %d added. Place its tee, then its cup on a green." % (course.current + 1))
+
+
+func _on_remove_hole() -> void:
+	if busy:
+		return
+	_push_undo()
+	course.remove_current_hole()
+	overlay.clear()
+
+
 # --- Input -------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	if get_viewport().gui_get_focus_owner() is LineEdit:
+		return # typing a fee, not panning
 	var move := Vector2.ZERO
 	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
 		move.x -= 1
@@ -196,32 +550,58 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k: int = event.keycode
-		if k >= KEY_1 and k <= KEY_8:
+		if k == KEY_Z and event.ctrl_pressed:
+			_undo()
+		elif k >= KEY_1 and k <= KEY_9:
 			_select_tool(k - KEY_1)
+		elif k == KEY_0:
+			_select_tool(TOOL_BUILD)
+		elif k == KEY_BRACKETRIGHT:
+			_select_tool(TOOL_RAISE)
+		elif k == KEY_BRACKETLEFT:
+			_select_tool(TOOL_LOWER)
+		elif k == KEY_BACKSLASH:
+			_select_tool(TOOL_LEVEL)
+		elif k == KEY_R:
+			build_facing = (build_facing + 1) % 4
+			_update_hover()
 		elif k == KEY_SPACE:
-			_on_play()
+			_on_play_hole()
+		elif k == KEY_Q:
+			_rotate(-1)
+		elif k == KEY_E:
+			_rotate(1)
 		return
 
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if mb.pressed:
+			# Clicking the map takes keyboard focus away from the fee box.
+			if fee_box.get_line_edit().has_focus():
+				fee_box.apply()
+			get_viewport().gui_release_focus()
 		match mb.button_index:
 			MOUSE_BUTTON_WHEEL_UP:
 				if mb.pressed:
-					camera.zoom = (camera.zoom * 1.1).clamp(Vector2(0.4, 0.4), Vector2(3, 3))
+					camera.zoom = (camera.zoom * 1.1).clamp(Vector2(0.5, 0.5), Vector2(4, 4))
 			MOUSE_BUTTON_WHEEL_DOWN:
 				if mb.pressed:
-					camera.zoom = (camera.zoom / 1.1).clamp(Vector2(0.4, 0.4), Vector2(3, 3))
+					camera.zoom = (camera.zoom / 1.1).clamp(Vector2(0.5, 0.5), Vector2(4, 4))
 			MOUSE_BUTTON_MIDDLE:
 				panning = mb.pressed
 			MOUSE_BUTTON_LEFT:
 				painting = mb.pressed
 				erasing = false
+				level_height = -1
 				if mb.pressed:
+					_push_undo()
 					_apply_at_mouse()
 			MOUSE_BUTTON_RIGHT:
 				painting = mb.pressed
 				erasing = true
+				level_height = -1
 				if mb.pressed:
+					_push_undo()
 					_apply_at_mouse()
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
@@ -229,77 +609,433 @@ func _unhandled_input(event: InputEvent) -> void:
 			camera.position -= mm.relative / camera.zoom.x
 		elif painting:
 			_apply_at_mouse()
+		_update_hover()
+
+
+## Paint the brush at cell with terrain t, paying for it unless in sandbox mode.
+func _paint_paid(cell: Vector2i, t: int) -> void:
+	var cells: Array = course.cells_in_brush(cell, brush - 1)
+	if not sandbox:
+		var cost: int = club.paint_cost(course, cells, t)
+		if cost > 0 and not club.try_spend(cost):
+			if not warned_money:
+				_log("[color=orange]Not enough money for that ($%d).[/color]" % cost)
+				warned_money = true
+			return
+		_update_money()
+	course.paint_cells(cells, t)
+
+
+## Raise, lower or level the ground under the brush, paying for the earthworks.
+## Raise and lower move one step per click (right click does the opposite);
+## level drags the ground to the height where the drag began.
+func _shape_ground(cell: Vector2i) -> void:
+	var cells: Array = course.cells_in_brush(cell, brush - 1)
+	var before: PackedByteArray = course.heights.duplicate()
+	var steps := 0
+	if current_tool == TOOL_LEVEL:
+		if level_height < 0:
+			level_height = course.vertex_height(cell)
+		steps = course.level_cells(cells, level_height)
+	else:
+		var up := (current_tool == TOOL_RAISE) != erasing
+		steps = course.raise_cells(cells, 1 if up else -1)
+		painting = false # one step per click
+	if steps == 0:
+		return
+	var touched_building := false
+	for b in course.buildings:
+		for c in Buildings.cells(b.type, b.cell, b.facing):
+			if not course.cell_level(c):
+				touched_building = true
+	var cost: int = 0 if sandbox else club.earth_cost(steps)
+	if touched_building or (cost > 0 and not club.try_spend(cost)):
+		course.heights = before
+		course.changed.emit()
+		if touched_building:
+			_log("[color=orange]Buildings need level ground: move them first.[/color]")
+		elif not warned_money:
+			_log("[color=orange]Not enough money for that earthwork ($%d).[/color]" % cost)
+			warned_money = true
+		painting = false
+		return
+	_update_money()
+
+
+func _place_building(cell: Vector2i) -> void:
+	var problem: String = course.building_problem(build_type, cell, build_facing)
+	if problem != "":
+		_log("[color=orange]Can't build there: %s.[/color]" % problem)
+		return
+	var cost: int = Buildings.TYPES[build_type].cost
+	if not sandbox and not club.try_spend(cost):
+		_log("[color=orange]A %s costs $%d.[/color]" % [Buildings.TYPES[build_type].name, cost])
+		return
+	course.add_building(build_type, cell, build_facing, 0 if sandbox else cost)
+	_update_money()
+
+
+func _remove_building_at(cell: Vector2i) -> void:
+	var i: int = course.building_at(cell)
+	if i == -1:
+		return
+	var b: Dictionary = course.remove_building(i)
+	club.money += roundi(b.get("paid", 0) * Buildings.REFUND_SHARE)
+	_update_money()
+
+
+func _push_undo() -> void:
+	if busy:
+		return
+	warned_money = false
+	undo_stack.append({"course": course.to_dict(), "money": club.money, "goals": club.goals_done.duplicate()})
+	if undo_stack.size() > UNDO_LIMIT:
+		undo_stack.pop_front()
+
+
+func _undo() -> void:
+	if busy or undo_stack.is_empty():
+		return
+	var keep: int = course.current
+	var snap: Dictionary = undo_stack.pop_back()
+	club.goals_done = snap.get("goals", club.goals_done)
+	suppress_goals = true
+	course.from_dict(snap.course)
+	suppress_goals = false
+	club.money = snap.money # undoing an edit refunds it
+	_update_money()
+	course.current = mini(keep, course.hole_count() - 1)
+	overlay.clear()
+	_refresh_panels()
+
+
+## Outline the cells the brush (or tee/cup tool) would change.
+func _update_hover() -> void:
+	var cell: Vector2i = view.screen_to_cell(view.get_local_mouse_position())
+	if busy or not course.in_bounds(cell):
+		overlay.set_hover([], Color.WHITE)
+		if not objects.ghost.is_empty():
+			objects.ghost = {}
+			objects.queue_redraw()
+		return
+	if current_tool == TOOL_BUILD:
+		var ok: bool = course.building_problem(build_type, cell, build_facing) == ""
+		objects.ghost = {"type": build_type, "cell": cell, "facing": build_facing, "ok": ok}
+		objects.queue_redraw()
+		overlay.set_hover(Buildings.cells(build_type, cell, build_facing), Color(0.5, 1, 0.5) if ok else Color(1, 0.4, 0.4))
+		return
+	if not objects.ghost.is_empty():
+		objects.ghost = {}
+		objects.queue_redraw()
+	var cells: Array = []
+	var r := 0 if current_tool >= TOOL_TEE and current_tool < TOOL_RAISE else brush - 1
+	for dy in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			if dx * dx + dy * dy <= r * r + r and course.in_bounds(cell + Vector2i(dx, dy)):
+				cells.append(cell + Vector2i(dx, dy))
+	var col: Color = T.COLORS[current_tool] if current_tool < TOOL_TEE else Color.WHITE
+	if current_tool >= TOOL_RAISE:
+		col = Color(0.85, 0.7, 0.45)
+	overlay.set_hover(cells, col.lightened(0.4))
 
 
 func _apply_at_mouse() -> void:
 	if busy:
 		return
-	var cell: Vector2i = course.screen_to_cell(course.get_local_mouse_position())
+	var cell: Vector2i = view.screen_to_cell(view.get_local_mouse_position())
 	if not course.in_bounds(cell):
 		return
-	if erasing:
-		course.paint(cell, T.ROUGH, brush - 1)
+	if current_tool == TOOL_BUILD:
+		painting = false
+		if erasing:
+			_remove_building_at(cell)
+		else:
+			_place_building(cell)
+	elif current_tool >= TOOL_RAISE:
+		_shape_ground(cell)
+	elif erasing:
+		_paint_paid(cell, T.ROUGH)
 	elif current_tool < TOOL_TEE:
-		course.paint(cell, current_tool, brush - 1)
+		_paint_paid(cell, current_tool)
+	elif course.building_at(cell) != -1:
+		_log("[color=orange]Tees and cups can't go under a building.[/color]")
+		painting = false
 	elif current_tool == TOOL_TEE:
 		course.tee = cell
-		course.queue_redraw()
 		painting = false
 	else:
 		course.cup = cell
-		course.queue_redraw()
 		painting = false
 	overlay.clear()
-	_update_status()
 
 
 # --- Actions -----------------------------------------------------------------
 
-func _on_sample() -> void:
+func _on_sample(which: int = 0) -> void:
 	if busy:
 		return
-	course.build_sample_hole()
+	_push_undo()
+	suppress_goals = true
+	if which == 1:
+		course.build_sample_nine()
+	else:
+		course.build_sample_course()
+	Goals.mark_met_without_reward(club, course)
+	suppress_goals = false
 	overlay.clear()
-	_update_status()
+	_focus_hole(0)
 
 
 func _on_clear() -> void:
 	if busy:
 		return
+	_push_undo()
 	course.clear()
 	overlay.clear()
-	_update_status()
 
 
-func _hole_ready() -> bool:
-	if not course.has_hole():
-		_log("[color=orange]Place a tee and a cup first.[/color]")
-		return false
-	if course.get_cell(course.cup) != T.GREEN:
-		_log("[color=orange]The cup must sit on a green.[/color]")
+func _on_save() -> void:
+	var err := _save_game()
+	if err == "":
+		_log("Course saved.")
+	else:
+		_log("[color=orange]Could not save: %s[/color]" % err)
+
+
+func _on_load() -> void:
+	if busy:
+		return
+	suppress_goals = true
+	var err := _load_game()
+	if err == "" and club.goals_backfill:
+		Goals.mark_met_without_reward(club, course, false)
+		club.goals_backfill = false
+	suppress_goals = false
+	if err == "":
+		# A loaded game has its own money and day, so earlier edits can't be undone.
+		undo_stack.clear()
+		overlay.clear()
+		_log("Course loaded (%d holes)." % course.hole_count())
+		_focus_hole(0)
+	else:
+		_log("[color=orange]Could not load: %s[/color]" % err)
+
+
+## Saves course and club together: {"course": ..., "club": ...}.
+func _save_game() -> String:
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if f == null:
+		return error_string(FileAccess.get_open_error())
+	f.store_string(JSON.stringify({"course": course.to_dict(), "club": club.to_dict()}, "\t"))
+	return ""
+
+
+## Loads a save made by _save_game, or an older course-only save.
+func _load_game() -> String:
+	if not FileAccess.file_exists(SAVE_PATH):
+		return "no saved course yet"
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return "save file is not valid JSON"
+	if not parsed.has("course"):
+		return course.from_dict(parsed)
+	if parsed.has("club") and (int(parsed.club.get("version", 0)) < 1 or int(parsed.club.get("version", 0)) > Club.SAVE_VERSION):
+		return "unknown club save version"
+	var err: String = course.from_dict(parsed.course)
+	if err == "" and parsed.has("club"):
+		err = club.from_dict(parsed.club)
+		fee_box.set_value_no_signal(club.green_fee_per_hole)
+		for id in staff_boxes:
+			staff_boxes[id].set_value_no_signal(club.staff.get(id, 0))
+		dues_box.set_value_no_signal(club.membership_dues)
+	_update_money()
+	return err
+
+
+func _on_open_day() -> void:
+	if busy:
+		return
+	overlay.clear()
+	var report: Dictionary = club.simulate_day(course, rng, true)
+	# Undo can't reach back past a day: its money and reputation are spent.
+	undo_stack.clear()
+	if report.closed:
+		_update_money()
+		_log("[color=orange]Day %d: closed. %s[/color]" % [report.day, report.reason])
+		day_report.show_report(report)
+		return
+	# Watch the golfers play, then show the report.
+	busy = true
+	pending_report = report
+	day_controls.visible = true
+	_log("\n[b]Day %d[/b]: %d golfers are out on the course." % [report.day, report.visitors])
+	crowd.speed = 3.0
+	crowd.start(report, course)
+
+
+## Seven days at once, no replay: for when the course is set and you want to see
+## how the money, reputation and condition move.
+func _on_run_week() -> void:
+	if busy:
+		return
+	overlay.clear()
+	busy = true
+	var reports: Array = []
+	for d in 7:
+		money_label.text = "Running the week: day %d of 7..." % (d + 1)
+		# Let the screen update between days (an 18-hole day takes a few seconds).
+		await get_tree().process_frame
+		await get_tree().process_frame
+		reports.append(club.simulate_day(course, rng))
+	busy = false
+	undo_stack.clear()
+	for r in reports:
+		_check_goals(r)
+	_update_money()
+	_refresh_panels()
+	view.queue_redraw() # condition changed: show wear
+	var profit := 0
+	for r in reports:
+		profit += r.profit
+	_log("\n[b]Week to day %d[/b]: profit %s, reputation %.1f stars." % [
+		reports[-1].day, DayReport.money_text(profit), club.reputation])
+	day_report.show_week(reports, course)
+
+
+## Pays for any goals just reached, logs them, and returns them.
+func _check_goals(last_report: Dictionary) -> Array:
+	if sandbox:
+		# Free building doesn't earn course goals: mark them as met without paying.
+		Goals.mark_met_without_reward(club, course)
+		return []
+	var done: Array = Goals.update(club, course, last_report)
+	for g in done:
+		_log("[color=gold]Goal reached: %s. Reward $%s.[/color]" % [g.text, DayReport._money(g.reward)])
+	if not done.is_empty():
+		_update_money()
+	return done
+
+
+func _show_goals() -> void:
+	if goals_dialog == null:
+		goals_dialog = AcceptDialog.new()
+		goals_dialog.title = "Goals"
+		goals_dialog.ok_button_text = "Close"
+		var t := RichTextLabel.new()
+		t.bbcode_enabled = true
+		t.custom_minimum_size = Vector2(460, 330)
+		t.name = "Text"
+		goals_dialog.add_child(t)
+		day_report.get_parent().add_child(goals_dialog)
+	var s := "Reach goals for cash rewards. The next ones to aim for are in white.\n\n"
+	var next: Array = Goals.next_goals(club, 3)
+	for g in Goals.GOALS:
+		if club.goals_done.has(g.id):
+			s += "[color=gray][s]%s[/s]  done[/color]\n" % g.text
+		elif next.has(g):
+			s += "[b]%s[/b]  [color=gold]$%s[/color]\n" % [g.text, DayReport._money(g.reward)]
+		else:
+			s += "[color=gray]%s  $%s[/color]\n" % [g.text, DayReport._money(g.reward)]
+	(goals_dialog.get_node("Text") as RichTextLabel).text = s
+	goals_dialog.popup_centered()
+
+
+func _skip_day_replay() -> void:
+	crowd.stop()
+	_on_day_replay_done()
+
+
+func _on_day_replay_done() -> void:
+	if pending_report.is_empty():
+		return
+	var report := pending_report
+	pending_report = {}
+	busy = false
+	day_controls.visible = false
+	_update_money()
+	_refresh_panels()
+	view.queue_redraw() # condition changed: show wear
+	report.goals = _check_goals(report)
+	_log("Day %d over: profit %s$%d, reputation %.1f stars." % [
+		report.day, "+" if report.profit >= 0 else "-", absi(report.profit), report.reputation])
+	day_report.show_report(report)
+
+
+func _check_hole(i: int) -> bool:
+	var problem: String = course.hole_problem(i)
+	if problem != "":
+		_log("[color=orange]Hole %d %s.[/color]" % [i + 1, problem])
 		return false
 	return true
 
 
-func _on_play() -> void:
-	if busy or not _hole_ready():
+func _on_play_hole() -> void:
+	if busy or not _check_hole(course.current):
 		return
 	busy = true
+	await _play_animated(course.current)
+	busy = false
+
+
+func _on_play_round() -> void:
+	if busy:
+		return
+	var playable: Array = []
+	for i in course.hole_count():
+		if _check_hole(i):
+			playable.append(i)
+	if playable.is_empty():
+		return
+	busy = true
+	_log("\n[b]A golfer starts a round[/b] (skill %d%%)" % roundi(skill * 100.0))
+	for i in playable:
+		course.current = i
+		_refresh_panels()
+		overlay.clear()
+		await _focus_hole(i)
+		await _play_animated(i)
+		await get_tree().create_timer(1.2).timeout
+	var total := 0
+	var par := 0
+	for i in playable:
+		total += last_scores[i]
+		par += course.par_of(i)
+	_log("[b]Round over: %d on a par %d (%+d)[/b]" % [total, par, total - par])
+	busy = false
+
+
+## One golfer plays hole i with animation, then shares a thought.
+func _play_animated(i: int) -> void:
 	overlay.clear()
 	var sim = GolferSim.new()
 	sim.skill = skill
+	course.current = i
 	var result: Dictionary = sim.play(course, rng)
-	_log("\n[b]New golfer tees off[/b] (%d yds, par %d)" % [course.hole_yards(), result.par])
+	_log("\n[b]Hole %d[/b] (%d yds, par %d)" % [i + 1, course.hole_yards_of(i), result.par])
 	var n := 0
 	for shot in result.shots:
 		n += 1
 		await _animate_shot(shot)
 		_log(_describe(n, shot))
-	var score_text: String = GolferSim.score_name(result.strokes, result.par)
-	if not result.holed:
-		score_text = "Picked up"
-	_log("[b]Score: %d (%s)[/b]" % [result.strokes, score_text])
-	busy = false
+	last_scores[i] = result.strokes
+	_log("[b]Score: %d (%s)[/b]" % [result.strokes, Thoughts.scorecard_word(result)])
+	var thought: String = Thoughts.hole_thought(result, rng)
+	overlay.think(thought)
+	_log("[i]\"%s\"[/i]" % thought)
+	_refresh_panels()
+	# React: cheer a birdie or better, sulk at a double bogey or worse.
+	var diff: int = result.strokes - result.par
+	var reaction := ""
+	if result.holed and diff <= -1:
+		reaction = "celebrate"
+	elif not result.holed or diff >= 2:
+		reaction = "frustrated"
+	if reaction != "":
+		for f in overlay.strip_length(reaction):
+			overlay.set_golfer_anim(reaction, f, true)
+			await get_tree().create_timer(0.12).timeout
+		await get_tree().create_timer(0.4).timeout
+		overlay.set_golfer_anim("idle", 0)
 
 
 func _describe(n: int, shot: Dictionary) -> String:
@@ -308,20 +1044,28 @@ func _describe(n: int, shot: Dictionary) -> String:
 	var col := "white"
 	if shot.penalty > 0:
 		col = "salmon"
-	return "[color=%s]%d. %s from %s, %d yds: %s[/color]" % [col, n, shot.club, shot.lie, shot.yards, shot.outcome]
+	var how := " (mishit)" if shot.get("mishit", false) else ""
+	return "[color=%s]%d. %s from %s, %d yds%s: %s[/color]" % [col, n, shot.club, shot.lie, shot.yards, how, shot.outcome]
 
 
 func _animate_shot(shot: Dictionary) -> void:
 	var from: Vector2 = shot.from
 	var land: Vector2 = shot.land
 	var rest: Vector2 = shot.rest
-	overlay.set_golfer(from)
+	overlay.set_golfer(from, land - from)
 	overlay.set_ball(from, 0.0)
-	await get_tree().create_timer(0.25).timeout
+	await get_tree().create_timer(0.15).timeout
+
+	var putt: bool = shot.kind == "putt"
+	var anim := "putt" if putt else "swing"
+	var frames: int = overlay.strip_length(anim)
+	var impact := 3 if putt else 4 # frame where the club meets the ball
+	await _play_frames(anim, 0, impact, 0.08)
+	_play_frames(anim, impact + 1, frames - 1, 0.08) # follow-through runs while the ball flies
 
 	var tw := create_tween()
 	var carry := from.distance_to(land)
-	if shot.kind == "putt":
+	if putt:
 		tw.tween_method(func(t: float) -> void: overlay.set_ball(from.lerp(rest, ease(t, 0.4)), 0.0),
 			0.0, 1.0, 0.4 + from.distance_to(rest) * 1.5)
 		await tw.finished
@@ -341,30 +1085,71 @@ func _animate_shot(shot: Dictionary) -> void:
 			overlay.show_ball = false
 			await get_tree().create_timer(0.6).timeout
 			overlay.set_ball(rest, 0.0)
-	await get_tree().create_timer(0.3).timeout
+	await get_tree().create_timer(0.2).timeout
+	await _walk(from, rest)
+
+
+## Plays frames first..last of a golfer animation strip.
+func _play_frames(anim: String, first: int, last: int, frame_time: float) -> void:
+	for f in range(first, last + 1):
+		overlay.set_golfer_anim(anim, f)
+		await get_tree().create_timer(frame_time).timeout
+
+
+## The golfer walks from a to b at a brisk (sped up) pace.
+func _walk(a: Vector2, b: Vector2) -> void:
+	var dist := a.distance_to(b)
+	if dist < 0.3:
+		overlay.set_golfer(b, b - a)
+		overlay.set_golfer_anim("idle", 0)
+		return
+	var speed := clampf(dist * 0.8, 4.0, 14.0) # tiles per second
+	var steps: int = overlay.strip_length("walk")
+	var t := 0.0
+	var dur := dist / speed
+	var frame := 0
+	while t < dur:
+		overlay.set_golfer(a.lerp(b, t / dur), b - a)
+		overlay.set_golfer_anim("walk", frame % steps)
+		frame += 1
+		await get_tree().create_timer(0.1).timeout
+		t += 0.1
+	overlay.set_golfer(b, b - a)
+	overlay.set_golfer_anim("idle", 0)
 
 
 func _on_sim_many() -> void:
-	if busy or not _hole_ready():
+	if busy:
 		return
-	var count := 50
-	var total := 0
-	var best := 999
-	var worst := 0
-	var tally := {}
-	var par: int = course.par()
-	for i in count:
-		var sim = GolferSim.new()
-		sim.skill = skill
-		var r: Dictionary = sim.play(course, rng)
-		total += r.strokes
-		best = mini(best, r.strokes)
-		worst = maxi(worst, r.strokes)
-		var key: String = GolferSim.score_name(r.strokes, par) if r.holed else "Picked up"
-		tally[key] = tally.get(key, 0) + 1
-	_log("\n[b]%d golfers at skill %d%%[/b]" % [count, roundi(skill * 100.0)])
-	_log("Average %.2f on a par %d (best %d, worst %d)" % [float(total) / count, par, best, worst])
-	var parts: Array = []
-	for k in tally:
-		parts.append("%s %d" % [k, tally[k]])
-	_log(", ".join(parts))
+	var played := 0
+	_log("\n[b]%d golfers at skill %d%%[/b]" % [SIM_COUNT, roundi(skill * 100.0)])
+	var keep: int = course.current
+	for i in course.hole_count():
+		if not _check_hole(i):
+			continue
+		course.current = i
+		var total := 0
+		var tally := {}
+		var results: Array = []
+		for g in SIM_COUNT:
+			var sim = GolferSim.new()
+			sim.skill = skill
+			var r: Dictionary = sim.play(course, rng)
+			results.append(r)
+			total += r.strokes
+			var key: String = Thoughts.scorecard_word(r)
+			tally[key] = tally.get(key, 0) + 1
+		averages[i] = float(total) / SIM_COUNT
+		played += 1
+		var parts: Array = []
+		for k in tally:
+			parts.append("%s %d" % [k, tally[k]])
+		_log("[b]Hole %d[/b]: average %.2f on a par %d. %s" % [i + 1, averages[i], course.par_of(i), ", ".join(parts)])
+		var report: Dictionary = Thoughts.hole_report(results, rng)
+		_log("  " + Thoughts.trouble_line(report.share))
+		var quotes: Array = []
+		for q in report.top_comments:
+			quotes.append("\"%s\"" % q)
+		_log("  [i]Heard most: %s[/i]" % ", ".join(quotes))
+	course.current = keep
+	_refresh_panels()
