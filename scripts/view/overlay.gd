@@ -1,5 +1,5 @@
-## Draws the ball, the golfer, shot trails and the golfer's thought bubble on top
-## of the course. Positions are in map tile units; the course view projects them.
+## Draws the ball, shot trails and the golfer's thought bubble on top of the
+## course, and keeps the golfer's state (the objects layer draws the golfer). Positions are in map tile units; the course view projects them.
 extends Node2D
 
 const BALL = preload("res://assets/objects/ball.png")
@@ -39,6 +39,7 @@ const STRIPS := {
 }
 
 var view # course_view.gd
+var objects # objects_layer.gd, which draws the golfer sorted among trees
 var ball := Vector2.ZERO # tile units
 var ball_height := 0.0 # tile units above the ground
 var show_ball := false
@@ -70,13 +71,13 @@ func set_golfer(p: Vector2, facing: Vector2) -> void:
 	if facing.length() > 0.001:
 		golfer_facing = facing
 	show_golfer = true
-	queue_redraw()
+	_golfer_changed()
 
 
 func set_golfer_anim(anim: String, frame: int) -> void:
 	golfer_anim = anim
 	golfer_frame = frame
-	queue_redraw()
+	_golfer_changed()
 
 
 func strip_length(anim: String) -> int:
@@ -107,7 +108,7 @@ func clear() -> void:
 	show_golfer = false
 	golfer_anim = "idle"
 	thought_time = 0.0
-	queue_redraw()
+	_golfer_changed()
 
 
 func _process(delta: float) -> void:
@@ -115,6 +116,45 @@ func _process(delta: float) -> void:
 		splash_time = maxf(0.0, splash_time - delta)
 		thought_time = maxf(0.0, thought_time - delta)
 		queue_redraw()
+
+
+## Screen position of the golfer's feet. Drawn a little left of the ball.
+func _golfer_screen() -> Vector2:
+	return view.tile_to_screen(golfer) + Vector2(-8, 0)
+
+
+## What the objects layer needs to draw the golfer among the trees:
+## {depth, texture, rect, src}, or {} when there is no golfer.
+func golfer_sprite() -> Dictionary:
+	if not show_golfer or view == null:
+		return {}
+	var gs := _golfer_screen()
+	var face: Vector2 = view.tile_to_screen(golfer + golfer_facing) - view.tile_to_screen(golfer)
+	if golfer_anim == "idle" or not STRIPS.has(golfer_anim):
+		var idx := posmod(roundi(face.angle() / (PI / 4.0)), 8)
+		var tex: Texture2D = GOLFER[idx]
+		return {"depth": gs.y, "texture": tex, "rect": Rect2(gs - GOLFER_FEET, tex.get_size()),
+			"src": Rect2(Vector2.ZERO, tex.get_size())}
+	# Strips only have the four diagonals: SE, SW, NW, NE by screen quadrant.
+	var q := 0
+	if face.x < 0.0 and face.y >= 0.0:
+		q = 1
+	elif face.x < 0.0:
+		q = 2
+	elif face.y < 0.0:
+		q = 3
+	var strip: Dictionary = STRIPS[golfer_anim]
+	var stex: Texture2D = strip.dirs[q]
+	var cell := float(stex.get_height())
+	var n := int(stex.get_width() / cell)
+	return {"depth": gs.y, "texture": stex, "rect": Rect2(gs - strip.feet, Vector2(cell, cell)),
+		"src": Rect2(clampi(golfer_frame, 0, n - 1) * cell, 0, cell, cell)}
+
+
+func _golfer_changed() -> void:
+	queue_redraw()
+	if objects != null:
+		objects.queue_redraw()
 
 
 func set_hover(cells: Array, color: Color) -> void:
@@ -143,29 +183,6 @@ func _draw() -> void:
 			draw_dashed_line(b, c, Color(1, 1, 1, 0.5), 1.0, 3.0)
 		draw_circle(b, 1.5, col)
 
-	var golfer_screen := Vector2.ZERO
-	if show_golfer:
-		golfer_screen = view.tile_to_screen(golfer) + Vector2(-8, 0)
-		var face: Vector2 = view.tile_to_screen(golfer + golfer_facing) - view.tile_to_screen(golfer)
-		if golfer_anim == "idle" or not STRIPS.has(golfer_anim):
-			var idx := posmod(roundi(face.angle() / (PI / 4.0)), 8)
-			draw_texture(GOLFER[idx], golfer_screen - GOLFER_FEET)
-		else:
-			# Strips only have the four diagonals: SE, SW, NW, NE by screen quadrant.
-			var q := 0
-			if face.x < 0.0 and face.y >= 0.0:
-				q = 1
-			elif face.x < 0.0:
-				q = 2
-			elif face.y < 0.0:
-				q = 3
-			var strip: Dictionary = STRIPS[golfer_anim]
-			var tex: Texture2D = strip.dirs[q]
-			var cell := float(tex.get_height())
-			var n := int(tex.get_width() / cell)
-			var src := Rect2(clampi(golfer_frame, 0, n - 1) * cell, 0, cell, cell)
-			draw_texture_rect_region(tex, Rect2(golfer_screen - strip.feet, Vector2(cell, cell)), src)
-
 	if splash_time > 0.0:
 		var s: Vector2 = view.tile_to_screen(splash)
 		var r := (0.6 - splash_time) * 20.0
@@ -179,7 +196,7 @@ func _draw() -> void:
 		draw_texture_rect(BALL, Rect2(lifted - bs * 0.5 - Vector2(0, 1), bs), false)
 
 	if show_golfer and thought_time > 0.0 and thought != "":
-		_draw_thought(golfer_screen + Vector2(0, -GOLFER_FEET.y - 2))
+		_draw_thought(_golfer_screen() + Vector2(0, -GOLFER_FEET.y - 2))
 
 
 func _draw_thought(anchor: Vector2) -> void:

@@ -7,6 +7,7 @@ const GolferSim = preload("res://scripts/sim/golfer_sim.gd")
 const Thoughts = preload("res://scripts/sim/thoughts.gd")
 const CourseView = preload("res://scripts/view/course_view.gd")
 const OverlayScript = preload("res://scripts/view/overlay.gd")
+const ObjectsLayer = preload("res://scripts/view/objects_layer.gd")
 const Scorecard = preload("res://scripts/ui/scorecard.gd")
 
 const TOOL_TEE := 7
@@ -20,6 +21,7 @@ const VIEW_FREE := Rect2(0, 40, 1125, 605)
 var course = CourseData.new()
 var view: Node2D
 var overlay: Node2D
+var objects: Node2D
 var camera: Camera2D
 var rng := RandomNumberGenerator.new()
 
@@ -52,9 +54,13 @@ func _ready() -> void:
 	view = CourseView.new()
 	add_child(view)
 	view.set_course(course)
+	objects = ObjectsLayer.new()
+	add_child(objects)
 	overlay = OverlayScript.new()
 	overlay.view = view
+	overlay.objects = objects
 	add_child(overlay)
+	objects.setup(view, overlay)
 	camera = Camera2D.new()
 	camera.zoom = Vector2(1.6, 1.6)
 	add_child(camera)
@@ -245,7 +251,7 @@ func _refresh_panels() -> void:
 		yards.append(course.hole_yards_of(h) if course.hole_ready(h) else 0)
 		pars.append(course.par_of(h) if course.hole_ready(h) else 0)
 	scorecard.refresh(yards, pars, last_scores, averages, i)
-	view.queue_redraw()
+	objects.queue_redraw()
 
 
 func _log(text: String) -> void:
@@ -545,7 +551,8 @@ func _describe(n: int, shot: Dictionary) -> String:
 	var col := "white"
 	if shot.penalty > 0:
 		col = "salmon"
-	return "[color=%s]%d. %s from %s, %d yds: %s[/color]" % [col, n, shot.club, shot.lie, shot.yards, shot.outcome]
+	var how := " (mishit)" if shot.get("mishit", false) else ""
+	return "[color=%s]%d. %s from %s, %d yds%s: %s[/color]" % [col, n, shot.club, shot.lie, shot.yards, how, shot.outcome]
 
 
 func _animate_shot(shot: Dictionary) -> void:

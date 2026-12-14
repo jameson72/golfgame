@@ -7,6 +7,12 @@ const T = preload("res://scripts/sim/terrain.gd")
 
 const MAX_STROKES := 10 # golfer picks up after this many
 const TEE_CARRY := 26.0 # tiles (260 yds) with a driver, for an expert
+## Chance of a mishit on a full shot, for a beginner and an expert. GUESS
+const MISHIT_BEGINNER := 0.18
+const MISHIT_EXPERT := 0.01
+## Putt make chance multiplier, beginner to expert. GUESS
+const PUTT_SKILL_MIN := 0.6
+const PUTT_SKILL_MAX := 1.05
 const FAIRWAY_CARRY := 21.0 # tiles (210 yds) longest club off the deck, for an expert
 
 ## 0 = beginner, 1 = expert.
@@ -48,7 +54,7 @@ func play(course, rng: RandomNumberGenerator) -> Dictionary:
 func _putt(course, pos: Vector2, cup: Vector2, lie: int, rng: RandomNumberGenerator) -> Dictionary:
 	var d_ft: float = pos.distance_to(cup) * course.YARDS_PER_TILE * 3.0
 	var p := 1.0 / (1.0 + pow(d_ft / 9.0, 2.0))
-	p = clampf(p * lerpf(0.85, 1.1, skill), 0.0, 0.99)
+	p = clampf(p * lerpf(PUTT_SKILL_MIN, PUTT_SKILL_MAX, skill), 0.0, 0.99)
 	if d_ft < 1.0:
 		p = 1.0
 	var shot := {
@@ -84,6 +90,11 @@ func _full_shot(course, pos: Vector2, cup: Vector2, lie: int, on_tee: bool, rng:
 	var planned := aim.length()
 	var dir := aim.normalized().rotated(deg_to_rad(rng.randfn(0.0, spread_deg)))
 	var carry := maxf(0.2, planned * (1.0 + rng.randfn(0.0, dist_sd)))
+	# GUESS: weaker golfers sometimes mishit (top or chunk) and the ball goes nowhere near.
+	var mishit := rng.randf() < lerpf(MISHIT_BEGINNER, MISHIT_EXPERT, skill)
+	if mishit:
+		carry *= rng.randf_range(0.3, 0.6)
+		dir = dir.rotated(deg_to_rad(rng.randfn(0.0, spread_deg)))
 	var land := pos + dir * carry
 
 	var shot := {
@@ -91,6 +102,7 @@ func _full_shot(course, pos: Vector2, cup: Vector2, lie: int, on_tee: bool, rng:
 		"club": club_name(planned * course.YARDS_PER_TILE, on_tee),
 		"lie": "Tee" if on_tee else T.NAMES[lie], "outcome": "",
 		"yards": roundi(carry * course.YARDS_PER_TILE), "holed": false, "penalty": 0,
+		"mishit": mishit,
 	}
 
 	var land_lie: int = course.get_at(land)

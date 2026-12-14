@@ -1,4 +1,4 @@
-## Draws the course in isometric pixel art and converts between tile units and
+## Draws the course ground in isometric pixel art and converts between tile units and
 ## screen positions. Supports four view rotations (0-3, a quarter turn each).
 ##
 ## Ground uses a "dual grid": the base rough is drawn once per map cell, then the
@@ -24,25 +24,16 @@ const LAYERS := [
 	[5, [T.PATH]],
 ]
 
-const TREE_TEXTURES := [
-	preload("res://assets/objects/tree_round_a.png"),
-	preload("res://assets/objects/tree_round_b.png"),
-	preload("res://assets/objects/tree_round_c.png"),
-	preload("res://assets/objects/tree_pine_a.png"),
-	preload("res://assets/objects/tree_round_d.png"),
-	preload("res://assets/objects/tree_pine_b.png"),
-]
-const FLAG = preload("res://assets/objects/flagstick.png")
-const TEE_MARKERS = preload("res://assets/objects/tee_markers_red.png")
-
 var course # course_data.gd
 ## View rotation, 0-3. Each step turns the map a quarter turn.
 var rotation_steps := 0:
 	set(v):
 		rotation_steps = posmod(v, 4)
 		queue_redraw()
-## Show hole numbers next to each tee.
-var show_labels := true
+		rotated.emit()
+
+## Emitted after the view turns, so layers drawn on top can rebuild.
+signal rotated
 
 
 func set_course(c) -> void:
@@ -169,47 +160,3 @@ func _draw() -> void:
 					Rect2(top - Vector2(TILE_W * 0.5, 0), Vector2(TILE_W, TILE_H)),
 					Rect2(mask * TILE_W, row * TILE_H, TILE_W, TILE_H))
 
-	_draw_objects(vw, vh)
-
-
-## Trees, flags and tee markers, sorted back to front.
-func _draw_objects(vw: int, vh: int) -> void:
-	var items: Array = [] # [depth, texture, ground point]
-	for b in vh:
-		for a in vw:
-			var p := from_view(Vector2(a + 0.5, b + 0.5))
-			var c := Vector2i(floori(p.x), floori(p.y))
-			if course.get_cell(c) != T.TREES:
-				continue
-			var h := (c.x * 73856093) ^ (c.y * 19349663)
-			var tex: Texture2D = TREE_TEXTURES[absi(h) % TREE_TEXTURES.size()]
-			# Small offset so rows of trees don't look like a grid.
-			var jitter := Vector2(((absi(h) >> 4) % 7) - 3, ((absi(h) >> 8) % 5) - 2)
-			var g := iso(Vector2(a + 0.5, b + 0.5)) + jitter
-			items.append([g.y, tex, g])
-
-	for i in course.hole_count():
-		var hole: Dictionary = course.holes[i]
-		if course.in_bounds(hole.tee):
-			var g := tile_to_screen(course.cell_center(hole.tee))
-			items.append([g.y - 0.1, TEE_MARKERS, g])
-		if course.in_bounds(hole.cup):
-			var g := tile_to_screen(course.cell_center(hole.cup))
-			items.append([g.y, FLAG, g + Vector2(0, 3)])
-
-	items.sort_custom(func(x, y): return x[0] < y[0])
-	for it in items:
-		var tex: Texture2D = it[1]
-		var g: Vector2 = it[2]
-		draw_texture(tex, g - Vector2(floorf(tex.get_width() * 0.5), tex.get_height()))
-
-	if show_labels:
-		var font := ThemeDB.fallback_font
-		for i in course.hole_count():
-			var hole: Dictionary = course.holes[i]
-			if not course.in_bounds(hole.tee):
-				continue
-			var g := tile_to_screen(course.cell_center(hole.tee)) + Vector2(10, -6)
-			var col := Color(1, 0.95, 0.5) if i == course.current else Color(1, 1, 1, 0.85)
-			draw_string_outline(font, g, str(i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color(0, 0, 0, 0.7))
-			draw_string(font, g, str(i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, col)
