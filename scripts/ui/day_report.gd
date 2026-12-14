@@ -1,0 +1,87 @@
+## A pop-up that shows the end-of-day report from club.simulate_day().
+extends AcceptDialog
+
+const GolferTypes = preload("res://scripts/sim/golfer_types.gd")
+
+var text: RichTextLabel
+
+
+func _ready() -> void:
+	title = "End of day"
+	ok_button_text = "Close"
+	text = RichTextLabel.new()
+	text.bbcode_enabled = true
+	text.custom_minimum_size = Vector2(520, 460)
+	text.fit_content = false
+	add_child(text)
+
+
+func show_report(r: Dictionary) -> void:
+	title = "End of day %d" % r.day
+	var s := ""
+	if r.closed:
+		s += "[b]The course was closed.[/b]\n%s\n\n" % r.reason
+	else:
+		s += "[b]%d golfers played[/b]" % r.visitors
+		if r.turned_away > 0:
+			s += ", %d turned away by the price" % r.turned_away
+		s += ".\n"
+		var parts: Array = []
+		for id in r.by_type:
+			if r.by_type[id] > 0:
+				parts.append("%s %d" % [GolferTypes.get_type(id).name, r.by_type[id]])
+		if not parts.is_empty():
+			s += ", ".join(parts) + "\n"
+		s += "Average happiness: %d / 100\n\n" % roundi(r.avg_satisfaction)
+	s += "[b]Money[/b]\n"
+	s += "Green fees  [color=lightgreen]+$%s[/color]\n" % _money(r.income)
+	s += "Upkeep  [color=salmon]-$%s[/color]\n" % _money(r.upkeep)
+	var col := "lightgreen" if r.profit >= 0 else "salmon"
+	s += "Profit  [color=%s]%s$%s[/color]   Balance $%s\n" % [col, "+" if r.profit >= 0 else "-", _money(absi(r.profit)), _money(r.money)]
+	s += "Reputation: %s (%.1f stars)\n\n" % [stars(r.reputation), r.reputation]
+
+	if not r.hole_stats.is_empty():
+		s += "[b]Holes[/b]\n"
+		for h in r.hole_stats:
+			s += "Hole %d (par %d): avg %.1f, rated %s" % [h.hole, h.par, h.avg_strokes, stars(h.rating)]
+			var notes: Array = []
+			if h.water_share >= 0.1:
+				notes.append("%d%% found water" % roundi(h.water_share * 100.0))
+			if h.sand_share >= 0.2:
+				notes.append("%d%% found sand" % roundi(h.sand_share * 100.0))
+			if h.three_putt_share >= 0.15:
+				notes.append("%d%% three-putted" % roundi(h.three_putt_share * 100.0))
+			if not notes.is_empty():
+				s += "  [color=gray](%s)[/color]" % ", ".join(notes)
+			s += "\n"
+		s += "\n"
+
+	if not r.feed.is_empty():
+		s += "[b]What golfers said[/b]\n"
+		for f in r.feed:
+			s += "[i]\"%s\"[/i]%s\n" % [f[0], "  x%d" % f[1] if f[1] > 1 else ""]
+		s += "\n"
+
+	if not r.golfers.is_empty():
+		s += "[b]Golfers[/b]\n"
+		for g in r.golfers:
+			var d: int = g.total - g.par_total
+			s += "%s, %s: %d (%s), happiness %d\n" % [
+				g.name, GolferTypes.get_type(g.type).name, g.total,
+				("%+d" % d) if d != 0 else "E", g.satisfaction]
+	text.text = s
+	popup_centered()
+
+
+static func stars(v: float) -> String:
+	var full := roundi(v)
+	return "*".repeat(full) + "-".repeat(5 - full)
+
+
+static func _money(v: int) -> String:
+	var s := str(absi(v))
+	var out := ""
+	while s.length() > 3:
+		out = "," + s.right(3) + out
+		s = s.left(s.length() - 3)
+	return s + out

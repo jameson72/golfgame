@@ -26,8 +26,15 @@ New to Godot or git? Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.m
 
 Side panel: pick the hole with `<` and `>`, add one with `+`, remove the current one with `-`.
 **Play hole** and **Play round** animate one golfer. **Sim 50** plays every hole 50 times instantly and fills the
-Average row of the scorecard. **Save** and **Load** use one slot, `user://course.json`
+Average row of the scorecard. **Save** and **Load** use one slot for the course and the club, `user://course.json`
 (on Windows that is `%APPDATA%\Godot\app_userdata\Golf Course Builder Prototype\`).
+
+## Running the club
+The top bar shows your money, reputation (stars) and the day. Painting terrain costs money (see `BUILD_COST` in
+`scripts/sim/club.gd`); tick **Sandbox** to build for free. Set the green fee per hole and press **Open for a day**:
+golfers of five types arrive (more with more stars and more holes), skip the course if it's too pricey for them,
+play every playable hole, and pay. The end-of-day report shows income, upkeep, profit, a rating per hole, what
+golfers said and how happy each one was. Happiness moves your reputation a little each day. Ctrl+Z refunds an edit.
 
 ## How the golfer plays
 - Each tile is 10 yards. Par comes from straight-line hole length (up to 250 yds par 3, up to 470 par 4, else par 5).
@@ -41,9 +48,9 @@ Average row of the scorecard. **Save** and **Load** use one slot, `user://course
 ## Code layout
 | Folder | What lives there |
 | --- | --- |
-| `scripts/sim/` | Rules and data, no drawing: terrain table, course grid and holes (with save/load), golfer simulation, thoughts |
+| `scripts/sim/` | Rules and data, no drawing: terrain table, course grid and holes, golfer simulation, thoughts, golfer types, the club (money, fees, upkeep, reputation, a simulated day) |
 | `scripts/view/` | Drawing: the course (tiles, trees, flags, rotation) and the overlay (golfer, ball, trails, thought bubble) |
-| `scripts/ui/` | The scorecard |
+| `scripts/ui/` | The scorecard and the end-of-day report |
 | `scripts/main.gd` | The main scene: toolbar, side panel, input, camera, animation |
 | `assets/` | Pixel art used by the game, built from the design folder by `tools/build_assets.py` (see `assets/README.md`) |
 | `tests/` | Headless tests (see `tests/README.md`) |

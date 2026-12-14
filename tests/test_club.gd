@@ -1,0 +1,260 @@
+## Headless tests for the club (money, fees, reputation, the day loop) and
+## golfer types. Run from the project folder:
+##   godot --headless --path . --script res://tests/test_club.gd
+## Prints PASS/FAIL per test and a summary; exits 1 on any failure.
+extends SceneTree
+
+var T = load("res://scripts/sim/terrain.gd")
+var CourseData = load("res://scripts/sim/course_data.gd")
+var Club = load("res://scripts/sim/club.gd")
+var GolferTypes = load("res://scripts/sim/golfer_types.gd")
+
+var _passed := 0
+var _failed := 0
+var _failed_names: Array = []
+var _errs: Array = []
+
+
+func _initialize() -> void:
+	print("== club tests ==")
+	_run("golfer_types table and helpers", _test_types)
+	_run("golfer_types pros only at high reputation", _test_pro_shares)
+	_run("club paint_cost basics", _test_paint_cost)
+	_run("club try_spend", _test_try_spend)
+	_run("club upkeep positive on sample course", _test_upkeep)
+	_run("club simulate_day on sample course", _test_simulate_day)
+	_run("club huge fee turns everyone away", _test_huge_fee)
+	_run("club closed course", _test_closed)
+	_run("club to_dict/from_dict round trip", _test_dict)
+	_run("club ten days (tuning table)", _test_ten_days)
+	print("== %d passed, %d failed ==" % [_passed, _failed])
+	if _failed > 0:
+		print("Failed: " + ", ".join(PackedStringArray(_failed_names)))
+		quit(1)
+	else:
+		quit(0)
+
+
+func _run(name: String, test: Callable) -> void:
+	_errs = []
+	var finished = test.call()
+	if finished != true:
+		_errs.append("test did not finish (script error?)")
+	if _errs.is_empty():
+		_passed += 1
+		print("PASS  " + name)
+	else:
+		_failed += 1
+		_failed_names.append(name)
+		print("FAIL  " + name)
+		for e in _errs:
+			print("      - " + str(e))
+
+
+func _expect(cond: bool, msg: String) -> void:
+	if not cond:
+		_errs.append(msg)
+
+
+func _expect_eq(got, want, msg: String) -> void:
+	if typeof(got) != typeof(want) or got != want:
+		_errs.append("%s: got %s, want %s" % [msg, str(got), str(want)])
+
+
+func _sample():
+	var c = CourseData.new()
+	c.build_sample_course()
+	return c
+
+
+func _rng(s: int) -> RandomNumberGenerator:
+	var r := RandomNumberGenerator.new()
+	r.seed = s
+	return r
+
+
+# --- golfer_types ------------------------------------------------------------
+
+func _test_types() -> bool:
+	_expect_eq(GolferTypes.TYPES.size(), 5, "five golfer types")
+	_expect(GolferTypes.FIRST_NAMES.size() >= 40, "40+ first names")
+	_expect(GolferTypes.LAST_NAMES.size() >= 40, "40+ last names")
+	for t in GolferTypes.TYPES:
+		_expect_eq(t.share.size(), 6, "%s share per star 0..5" % t.id)
+		for k in ["challenge", "scenery", "length", "easy"]:
+			_expect(t.taste.has(k), "%s taste has %s" % [t.id, k])
+	var rng := _rng(7)
+	for id in GolferTypes.ids():
+		var t: Dictionary = GolferTypes.get_type(id)
+		for n in 20:
+			var g: Dictionary = GolferTypes.make_golfer(id, rng)
+			_expect_eq(g.type, id, "golfer type")
+			_expect(g.skill >= t.skill[0] and g.skill <= t.skill[1], "skill in range")
+			_expect(g.budget > 0, "budget positive")
+			_expect(g.temperament >= 0.0 and g.temperament <= 1.0, "temperament 0..1")
+			_expect(g.name.split(" ").size() == 2, "first and last name")
+	for stars in [0.0, 0.5, 2.3, 5.0]:
+		var s: Dictionary = GolferTypes.shares_at(stars)
+		var total := 0.0
+		for k in s:
+			total += s[k]
+		_expect(absf(total - 1.0) < 1e-5, "shares sum to 1 at %s stars" % stars)
+		_expect(GolferTypes.ids().has(GolferTypes.pick_type(stars, rng)), "pick_type returns a known id")
+	return true
+
+
+func _test_pro_shares() -> bool:
+	var rng := _rng(11)
+	var pros_low := 0
+	var pros_high := 0
+	for n in 2000:
+		if GolferTypes.pick_type(1.0, rng) == "touring_pro":
+			pros_low += 1
+		if GolferTypes.pick_type(5.0, rng) == "touring_pro":
+			pros_high += 1
+	_expect_eq(pros_low, 0, "no pros at 1 star")
+	_expect(pros_high > 100, "pros show up at 5 stars (%d/2000)" % pros_high)
+	return true
+
+
+# --- club --------------------------------------------------------------------
+
+func _test_paint_cost() -> bool:
+	var c = CourseData.new()
+	var club = Club.new()
+	var cells := [Vector2i(1, 1), Vector2i(2, 1), Vector2i(3, 1)]
+	_expect_eq(club.paint_cost(c, cells, T.ROUGH), 0, "rough to rough is free")
+	_expect_eq(club.paint_cost(c, cells, T.GREEN), 3 * Club.BUILD_COST[T.GREEN], "three greens")
+	_expect(Club.BUILD_COST[T.GREEN] > Club.BUILD_COST[T.FAIRWAY], "green costs more than fairway")
+	_expect(Club.BUILD_COST[T.WATER] > Club.BUILD_COST[T.SAND], "water costs more than sand")
+	c.set_cell(Vector2i(2, 1), T.GREEN)
+	_expect_eq(club.paint_cost(c, cells, T.GREEN), 2 * Club.BUILD_COST[T.GREEN], "existing green is free")
+	_expect_eq(club.paint_cost(c, cells, T.ROUGH), Club.BUILD_COST[T.ROUGH], "clearing fee back to rough")
+	_expect(Club.BUILD_COST[T.ROUGH] > 0, "clearing is not free")
+	_expect_eq(club.paint_cost(c, [Vector2i(-1, 0), Vector2i(c.W, 0)], T.WATER), 0, "off-map cells are free")
+	_expect_eq(club.paint_cost(c, [], T.WATER), 0, "no cells")
+	return true
+
+
+func _test_try_spend() -> bool:
+	var club = Club.new()
+	_expect_eq(club.money, 50000, "start money")
+	_expect(club.try_spend(1000), "affordable spend")
+	_expect_eq(club.money, 49000, "money after spend")
+	_expect(not club.try_spend(49001), "too expensive")
+	_expect_eq(club.money, 49000, "money unchanged after refused spend")
+	_expect(club.try_spend(49000), "spend exactly everything")
+	_expect_eq(club.money, 0, "broke")
+	_expect(not club.try_spend(-5), "negative spend refused")
+	return true
+
+
+func _test_upkeep() -> bool:
+	var club = Club.new()
+	var empty = CourseData.new()
+	var c = _sample()
+	var u: int = club.daily_upkeep(c)
+	print("      upkeep: empty map %d/day, sample course %d/day" % [club.daily_upkeep(empty), u])
+	_expect(u > 0, "upkeep positive")
+	_expect(u > club.daily_upkeep(empty), "built course costs more than bare rough")
+	return true
+
+
+func _test_simulate_day() -> bool:
+	var c = _sample()
+	c.current = 2
+	var club = Club.new()
+	var money0: int = club.money
+	var t0 := Time.get_ticks_msec()
+	var r: Dictionary = club.simulate_day(c, _rng(42))
+	var ms := Time.get_ticks_msec() - t0
+	print("      day took %d ms for %d visitors on 3 holes" % [ms, r.visitors])
+	for k in ["day", "closed", "visitors", "turned_away", "by_type", "avg_satisfaction", "income",
+			"upkeep", "profit", "money", "reputation", "feed", "hole_stats", "golfers"]:
+		_expect(r.has(k), "report has %s" % k)
+	_expect_eq(r.day, 1, "report day")
+	_expect_eq(club.day, 2, "day advanced")
+	_expect(not r.closed, "open")
+	_expect(r.visitors > 0, "visitors > 0")
+	_expect_eq(r.income, club.green_fee_per_hole * 3 * r.visitors, "income = fee * holes * payers")
+	_expect_eq(r.profit, r.income - r.upkeep, "profit")
+	_expect_eq(club.money, money0 + r.profit, "money changes by profit")
+	_expect_eq(r.money, club.money, "report money")
+	_expect_eq(c.current, 2, "course.current restored")
+	_expect(club.reputation >= 0.0 and club.reputation <= 5.0, "reputation in range")
+	_expect(r.avg_satisfaction >= 0.0 and r.avg_satisfaction <= 100.0, "satisfaction in range")
+	_expect_eq(r.golfers.size(), r.visitors, "one golfer row per visitor")
+	var by := 0
+	for k in r.by_type:
+		by += r.by_type[k]
+	_expect_eq(by, r.visitors, "by_type sums to visitors")
+	_expect_eq(r.hole_stats.size(), 3, "three hole stats")
+	for h in r.hole_stats:
+		_expect(h.avg_strokes >= 1.0, "avg strokes sane")
+		_expect(h.rating >= 0.0 and h.rating <= 5.0, "hole rating 0..5")
+	_expect(r.feed.size() > 0 and r.feed.size() <= 8, "feed has 1..8 lines")
+	for i in range(1, r.feed.size()):
+		_expect(r.feed[i - 1][1] >= r.feed[i][1], "feed sorted by count")
+	_expect_eq(club.history.size(), 1, "history has the day")
+	_expect(ms < 1000, "day runs in under a second (%d ms)" % ms)
+	print("      feed: %s" % str(r.feed))
+	print("      holes: %s" % str(r.hole_stats.map(func(h): return "H%d par %d avg %.2f rating %.1f" % [h.hole, h.par, h.avg_strokes, h.rating])))
+	return true
+
+
+func _test_huge_fee() -> bool:
+	var c = _sample()
+	var club = Club.new()
+	club.green_fee_per_hole = 100000
+	var r: Dictionary = club.simulate_day(c, _rng(3))
+	_expect_eq(r.visitors, 0, "nobody plays")
+	_expect(r.turned_away > 0, "golfers turned away")
+	_expect_eq(r.income, 0, "no income")
+	_expect_eq(r.profit, -r.upkeep, "only upkeep")
+	_expect(r.feed.size() > 0 and str(r.feed[0][0]).contains("pricey"), "feed says too pricey")
+	return true
+
+
+func _test_closed() -> bool:
+	var c = _sample()
+	c.clear()
+	var club = Club.new()
+	var r: Dictionary = club.simulate_day(c, _rng(1))
+	_expect(r.closed, "closed")
+	_expect(str(r.reason) != "", "reason given")
+	_expect_eq(r.visitors, 0, "no visitors")
+	_expect_eq(r.income, 0, "no income")
+	_expect_eq(club.day, 2, "day still advances")
+	return true
+
+
+func _test_dict() -> bool:
+	var a = Club.new()
+	a.money = 1234
+	a.green_fee_per_hole = 9
+	a.reputation = 3.25
+	a.day = 17
+	var parsed = JSON.parse_string(JSON.stringify(a.to_dict()))
+	var b = Club.new()
+	_expect_eq(b.from_dict(parsed), "", "from_dict ok")
+	_expect_eq(b.money, 1234, "money")
+	_expect_eq(b.green_fee_per_hole, 9, "fee")
+	_expect(absf(b.reputation - 3.25) < 1e-6, "reputation")
+	_expect_eq(b.day, 17, "day")
+	_expect_eq(b.from_dict({"version": 99}), "unknown club save version", "bad version rejected")
+	return true
+
+
+func _test_ten_days() -> bool:
+	var c = _sample()
+	var club = Club.new()
+	var rng := _rng(2024)
+	print("      day visitors away income upkeep profit   money   rep  sat")
+	for i in 10:
+		var r: Dictionary = club.simulate_day(c, rng)
+		print("      %3d %8d %4d %6d %6d %6d %7d  %.2f %4.1f" % [r.day, r.visitors, r.turned_away,
+			r.income, r.upkeep, r.profit, r.money, r.reputation, r.avg_satisfaction])
+		_expect(r.reputation >= 0.0 and r.reputation <= 5.0, "rep in range day %d" % r.day)
+	_expect_eq(club.day, 11, "ten days passed")
+	_expect_eq(club.history.size(), 10, "history size")
+	return true

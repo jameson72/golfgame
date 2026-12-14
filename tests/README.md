@@ -13,3 +13,6 @@ Linux:
 
 Each test prints PASS or FAIL, then a summary. The exit code is 1 if anything failed.
 The golfer test also prints average strokes per hole for skill 0.0, 0.5 and 1.0, handy for tuning.
+
+The club (money, golfers, reputation) has its own suite, run the same way with
+`res://tests/test_club.gd`. It prints ten simulated days for tuning.

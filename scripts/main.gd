@@ -9,6 +9,8 @@ const CourseView = preload("res://scripts/view/course_view.gd")
 const OverlayScript = preload("res://scripts/view/overlay.gd")
 const ObjectsLayer = preload("res://scripts/view/objects_layer.gd")
 const Scorecard = preload("res://scripts/ui/scorecard.gd")
+const Club = preload("res://scripts/sim/club.gd")
+const DayReport = preload("res://scripts/ui/day_report.gd")
 
 const TOOL_TEE := 7
 const TOOL_CUP := 8
@@ -19,6 +21,11 @@ const SIM_COUNT := 50
 const VIEW_FREE := Rect2(0, 40, 1125, 605)
 
 var course = CourseData.new()
+var club = Club.new()
+## Sandbox: building is free (pure course design).
+var sandbox := false
+## Warn about money once per paint stroke, not on every tile.
+var warned_money := false
 var view: Node2D
 var overlay: Node2D
 var objects: Node2D
@@ -46,6 +53,8 @@ var hole_label: Label
 var log_label: RichTextLabel
 var skill_label: Label
 var scorecard: PanelContainer
+var money_label: Label
+var day_report: AcceptDialog
 
 
 func _ready() -> void:
@@ -71,6 +80,8 @@ func _ready() -> void:
 	_focus_hole(0, false)
 	_log("[b]Welcome![/b] Paint terrain, place tees and cups, then press [b]Play round[/b].")
 	_log("Q and E rotate the view.")
+	_log("Set a green fee and press [b]Open for a day[/b] to let the public play. Building costs money unless Sandbox is on.")
+	_update_money()
 
 
 # --- UI ----------------------------------------------------------------------
@@ -113,6 +124,9 @@ func _build_ui() -> void:
 	bar.add_child(VSeparator.new())
 	_add_button(bar, "Rotate left (Q)", _rotate.bind(-1))
 	_add_button(bar, "Rotate right (E)", _rotate.bind(1))
+	bar.add_child(VSeparator.new())
+	money_label = Label.new()
+	bar.add_child(money_label)
 
 	# Side panel.
 	var side_bg := PanelContainer.new()
@@ -153,6 +167,32 @@ func _build_ui() -> void:
 	_add_button(play_row, "Play round", _on_play_round)
 	_add_button(play_row, "Sim %d" % SIM_COUNT, _on_sim_many)
 
+	var club_row := HBoxContainer.new()
+	side.add_child(club_row)
+	var fee_label := Label.new()
+	fee_label.text = "Fee $"
+	fee_label.tooltip_text = "Green fee per hole"
+	club_row.add_child(fee_label)
+	var fee := SpinBox.new()
+	fee.min_value = 0
+	fee.max_value = 100
+	fee.value = club.green_fee_per_hole
+	fee.focus_mode = Control.FOCUS_NONE
+	fee.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	fee.value_changed.connect(func(v: float) -> void:
+		club.green_fee_per_hole = int(v)
+		_update_money())
+	club_row.add_child(fee)
+	club_row.add_child(VSeparator.new())
+	_add_button(club_row, "Open for a day", _on_open_day)
+	var sandbox_box := CheckBox.new()
+	sandbox_box.text = "Sandbox (free building)"
+	sandbox_box.focus_mode = Control.FOCUS_NONE
+	sandbox_box.toggled.connect(func(on: bool) -> void:
+		sandbox = on
+		_update_money())
+	side.add_child(sandbox_box)
+
 	skill_label = Label.new()
 	side.add_child(skill_label)
 	var slider := HSlider.new()
@@ -179,6 +219,9 @@ func _build_ui() -> void:
 	help.add_theme_font_size_override("font_size", 11)
 	help.modulate = Color(1, 1, 1, 0.7)
 	side.add_child(help)
+
+	day_report = DayReport.new()
+	layer.add_child(day_report)
 
 	scorecard = Scorecard.new()
 	scorecard.position = Vector2(4, 652)
@@ -252,6 +295,14 @@ func _refresh_panels() -> void:
 		pars.append(course.par_of(h) if course.hole_ready(h) else 0)
 	scorecard.refresh(yards, pars, last_scores, averages, i)
 	objects.queue_redraw()
+
+
+func _update_money() -> void:
+	if money_label == null:
+		return
+	var cost_note := "  (sandbox: building is free)" if sandbox else ""
+	money_label.text = "$%s   %s %.1f stars   Day %d%s" % [
+		DayReport._money(club.money), DayReport.stars(club.reputation), club.reputation, club.day, cost_note]
 
 
 func _log(text: String) -> void:
@@ -387,10 +438,25 @@ func _unhandled_input(event: InputEvent) -> void:
 		_update_hover()
 
 
+## Paint the brush at cell with terrain t, paying for it unless in sandbox mode.
+func _paint_paid(cell: Vector2i, t: int) -> void:
+	var cells: Array = course.cells_in_brush(cell, brush - 1)
+	if not sandbox:
+		var cost: int = club.paint_cost(course, cells, t)
+		if cost > 0 and not club.try_spend(cost):
+			if not warned_money:
+				_log("[color=orange]Not enough money for that ($%d).[/color]" % cost)
+				warned_money = true
+			return
+		_update_money()
+	course.paint_cells(cells, t)
+
+
 func _push_undo() -> void:
 	if busy:
 		return
-	undo_stack.append(course.to_dict())
+	warned_money = false
+	undo_stack.append({"course": course.to_dict(), "money": club.money})
 	if undo_stack.size() > UNDO_LIMIT:
 		undo_stack.pop_front()
 
@@ -399,7 +465,10 @@ func _undo() -> void:
 	if busy or undo_stack.is_empty():
 		return
 	var keep: int = course.current
-	course.from_dict(undo_stack.pop_back())
+	var snap: Dictionary = undo_stack.pop_back()
+	course.from_dict(snap.course)
+	club.money = snap.money # undoing an edit refunds it
+	_update_money()
 	course.current = mini(keep, course.hole_count() - 1)
 	overlay.clear()
 	_refresh_panels()
@@ -428,9 +497,9 @@ func _apply_at_mouse() -> void:
 	if not course.in_bounds(cell):
 		return
 	if erasing:
-		course.paint(cell, T.ROUGH, brush - 1)
+		_paint_paid(cell, T.ROUGH)
 	elif current_tool < TOOL_TEE:
-		course.paint(cell, current_tool, brush - 1)
+		_paint_paid(cell, current_tool)
 	elif current_tool == TOOL_TEE:
 		course.tee = cell
 		painting = false
@@ -460,7 +529,7 @@ func _on_clear() -> void:
 
 
 func _on_save() -> void:
-	var err: String = course.save_to(SAVE_PATH)
+	var err := _save_game()
 	if err == "":
 		_log("Course saved.")
 	else:
@@ -470,8 +539,8 @@ func _on_save() -> void:
 func _on_load() -> void:
 	if busy:
 		return
-	var before: Dictionary = course.to_dict()
-	var err: String = course.load_from(SAVE_PATH)
+	var before := {"course": course.to_dict(), "money": club.money}
+	var err := _load_game()
 	if err == "":
 		undo_stack.append(before)
 		overlay.clear()
@@ -479,6 +548,44 @@ func _on_load() -> void:
 		_focus_hole(0)
 	else:
 		_log("[color=orange]Could not load: %s[/color]" % err)
+
+
+## Saves course and club together: {"course": ..., "club": ...}.
+func _save_game() -> String:
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if f == null:
+		return error_string(FileAccess.get_open_error())
+	f.store_string(JSON.stringify({"course": course.to_dict(), "club": club.to_dict()}, "\t"))
+	return ""
+
+
+## Loads a save made by _save_game, or an older course-only save.
+func _load_game() -> String:
+	if not FileAccess.file_exists(SAVE_PATH):
+		return "no saved course yet"
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return "save file is not valid JSON"
+	if not parsed.has("course"):
+		return course.from_dict(parsed)
+	var err: String = course.from_dict(parsed.course)
+	if err == "" and parsed.has("club"):
+		err = club.from_dict(parsed.club)
+	_update_money()
+	return err
+
+
+func _on_open_day() -> void:
+	if busy:
+		return
+	var report: Dictionary = club.simulate_day(course, rng)
+	_update_money()
+	if report.closed:
+		_log("[color=orange]Day %d: closed. %s[/color]" % [report.day, report.reason])
+	else:
+		_log("\n[b]Day %d[/b]: %d golfers, profit %s$%d, reputation %.1f stars." % [
+			report.day, report.visitors, "+" if report.profit >= 0 else "-", absi(report.profit), report.reputation])
+	day_report.show_report(report)
 
 
 func _check_hole(i: int) -> bool:

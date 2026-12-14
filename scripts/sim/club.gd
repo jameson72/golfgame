@@ -1,0 +1,385 @@
+## The club: money, green fee, reputation and the day-by-day core loop.
+## Golfers arrive, pay, play every open hole, and leave happy or not.
+## Pure logic, no drawing. Every tuning number is a first-pass GUESS.
+extends RefCounted
+
+const T = preload("res://scripts/sim/terrain.gd")
+const GolferSim = preload("res://scripts/sim/golfer_sim.gd")
+const Thoughts = preload("res://scripts/sim/thoughts.gd")
+const GolferTypes = preload("res://scripts/sim/golfer_types.gd")
+
+const SAVE_VERSION := 1
+
+const START_MONEY := 50000 # GUESS
+const DEFAULT_FEE := 5 # GUESS: dollars per hole
+const START_REPUTATION := 1.0 # GUESS
+const MAX_REPUTATION := 5.0
+const HISTORY_DAYS := 30
+
+## Cost to turn one tile into each terrain, in T order:
+## ROUGH, FAIRWAY, GREEN, SAND, WATER, TREES, PATH.
+## The ROUGH entry is the clearing fee for turning anything back to rough.
+const BUILD_COST: Array = [2, 10, 40, 15, 40, 20, 12] # GUESS
+## Daily upkeep per tile, in dollars, in T order. Summed as floats, then rounded.
+const UPKEEP: Array = [0.01, 0.25, 1.5, 0.2, 0.1, 0.05, 0.05] # GUESS
+
+## Potential arrivals per day before scaling. GUESS
+const BASE_ARRIVALS := 24.0
+## Arrival scale = REP_BASE + REP_PER_STAR * stars. GUESS
+const ARRIVAL_REP_BASE := 0.5
+const ARRIVAL_REP_PER_STAR := 0.25
+## Arrival scale from hole count: lerp(min, max, holes / 18). GUESS
+const ARRIVAL_HOLES_MIN := 0.6
+const ARRIVAL_HOLES_MAX := 1.4
+## Random day-to-day wobble in arrivals, +/- this fraction. GUESS
+const ARRIVAL_WOBBLE := 0.15
+
+const START_SATISFACTION := 60.0 # GUESS
+## Strokes over par a golfer expects: lerp(beginner, expert, skill). GUESS:
+## roughly the sim's average on the sample course, so an average round is neutral.
+const EXPECT_OVER_PAR_BEGINNER := 1.3
+const EXPECT_OVER_PAR_EXPERT := -0.4
+## Per-hole satisfaction points (before averaging over the round). GUESS
+const PTS_PER_STROKE_VS_EXPECT := 3.0
+const PTS_SCORE_CAP := 8.0
+const PTS_PENALTY := -4.0 # each water or out-of-bounds penalty
+const PTS_THREE_PUTT := -2.0
+const PTS_BIRDIE := 4.0
+const PTS_EAGLE := 6.0
+const PTS_PICKED_UP := -5.0
+const PTS_TASTE := 8.0 # full-weight taste for a perfect match
+## Bad-hole points are multiplied by lerp(IMPATIENT, PATIENT, temperament). GUESS
+const TEMPER_IMPATIENT := 1.5
+const TEMPER_PATIENT := 0.6
+## Round satisfaction = START + mean hole points * this + price term. GUESS
+const HOLE_POINTS_SCALE := 4.0
+## Price term: + PRICE_BONUS when paying nothing, falling to PRICE_PENALTY at
+## the golfer's full budget. GUESS
+const PRICE_BONUS := 8.0
+const PRICE_PENALTY := -10.0
+## Scenery: trees/water tiles within this many tiles of the tee-cup line. GUESS
+const SCENERY_RADIUS := 3.0
+## Tiles closer than this to the line count as "in play", not scenery. GUESS
+const SCENERY_IN_PLAY := 1.0
+## Share of nearby scenery tiles that counts as "fully scenic". GUESS
+const SCENERY_FULL := 0.35
+## Length taste: 0 at LENGTH_SHORT yards, 1 at LENGTH_LONG yards. GUESS
+const LENGTH_SHORT := 150.0
+const LENGTH_LONG := 550.0
+## Challenge: average strokes over par across today's golfers that counts as
+## "very hard" (challenge 1.0). GUESS
+const CHALLENGE_FULL_OVER_PAR := 2.5
+## Fraction of the gap to the target rating that reputation closes each day. GUESS
+const REPUTATION_RATE := 0.2
+const FEED_SIZE := 8
+## Price ratios (fee paid / budget for the holes played) for course comments. GUESS
+const VALUE_RATIO := 0.6
+const PRICEY_RATIO := 0.85
+
+var money := START_MONEY
+var green_fee_per_hole := DEFAULT_FEE
+var reputation := START_REPUTATION
+var day := 1
+var history: Array = []
+
+
+# --- Building and upkeep -----------------------------------------------------
+
+## Cost of changing the given Vector2i cells to new_terrain. Cells that are
+## already that terrain, or off the map, cost nothing.
+func paint_cost(course, cells: Array, new_terrain: int) -> int:
+	var total := 0
+	for c in cells:
+		var cur: int = course.get_cell(c)
+		if cur == -1 or cur == new_terrain:
+			continue
+		total += BUILD_COST[new_terrain]
+	return total
+
+
+func can_afford(amount: int) -> bool:
+	return amount <= money
+
+
+func try_spend(amount: int) -> bool:
+	if amount < 0 or amount > money:
+		return false
+	money -= amount
+	return true
+
+
+func daily_upkeep(course) -> int:
+	var counts: Array = []
+	counts.resize(T.NAMES.size())
+	counts.fill(0)
+	for t in course.tiles:
+		counts[t] += 1
+	var total := 0.0
+	for i in counts.size():
+		total += counts[i] * UPKEEP[i]
+	return roundi(total)
+
+
+# --- The day -----------------------------------------------------------------
+
+func playable_holes(course) -> Array:
+	var out: Array = []
+	for i in course.hole_count():
+		if course.hole_problem(i) == "":
+			out.append(i)
+	return out
+
+
+func simulate_day(course, rng: RandomNumberGenerator) -> Dictionary:
+	var upkeep := daily_upkeep(course)
+	var report := {
+		"day": day, "closed": false, "reason": "", "visitors": 0, "turned_away": 0,
+		"turned_away_by_type": {}, "by_type": {}, "avg_satisfaction": 0.0,
+		"income": 0, "upkeep": upkeep, "profit": 0, "money": money,
+		"reputation": reputation, "feed": [], "hole_stats": [], "golfers": [],
+	}
+	for id in GolferTypes.ids():
+		report.by_type[id] = 0
+		report.turned_away_by_type[id] = 0
+
+	var open := playable_holes(course)
+	if open.is_empty():
+		# Closed: no golfers, but the grass still needs mowing.
+		report.closed = true
+		report.reason = "No playable holes. Every hole needs a tee and a cup on a green."
+		_finish_day(report, 0, upkeep)
+		return report
+
+	var n_holes := open.size()
+	var feed := {}
+
+	# 1. Arrivals.
+	var hole_scale := lerpf(ARRIVAL_HOLES_MIN, ARRIVAL_HOLES_MAX, minf(n_holes, 18) / 18.0)
+	var rep_scale := ARRIVAL_REP_BASE + ARRIVAL_REP_PER_STAR * reputation
+	var wobble := rng.randf_range(1.0 - ARRIVAL_WOBBLE, 1.0 + ARRIVAL_WOBBLE)
+	var arrivals := maxi(1, roundi(BASE_ARRIVALS * rep_scale * hole_scale * wobble))
+	var price := green_fee_per_hole * n_holes
+	var players: Array = []
+	for i in arrivals:
+		var g := GolferTypes.make_golfer(GolferTypes.pick_type(reputation, rng), rng)
+		var budget_here: float = g.budget * n_holes / 18.0
+		if price > budget_here:
+			report.turned_away += 1
+			report.turned_away_by_type[g.type] += 1
+			_add(feed, "Too pricey for me.")
+			continue
+		g.price_ratio = price / maxf(1.0, budget_here)
+		report.by_type[g.type] += 1
+		players.append(g)
+
+	# 2. Everyone plays every open hole. Keep raw results for the second pass.
+	var saved_current: int = course.current
+	var sim := GolferSim.new()
+	var results: Array = [] # results[p][h] = {strokes, par, holed, facts}
+	for g in players:
+		sim.skill = g.skill
+		var row: Array = []
+		for hi in n_holes:
+			course.current = open[hi]
+			var r := sim.play(course, rng)
+			var f := Thoughts.summarize(r)
+			row.append({"strokes": r.strokes, "par": r.par, "facts": f, "thought": Thoughts.hole_thought(r, rng)})
+		results.append(row)
+	course.current = saved_current
+
+	# 3. Per-hole character: length, scenery and how hard it played today.
+	var hole_info: Array = []
+	for hi in n_holes:
+		var i: int = open[hi]
+		var over := 0.0
+		for row in results:
+			over += row[hi].strokes - row[hi].par
+		over /= maxf(1.0, results.size())
+		hole_info.append({
+			"length": clampf((course.hole_yards_of(i) - LENGTH_SHORT) / (LENGTH_LONG - LENGTH_SHORT), 0.0, 1.0),
+			"scenery": scenery_of(course, i),
+			"challenge": clampf(over / CHALLENGE_FULL_OVER_PAR, 0.0, 1.0),
+			"points": 0.0, "strokes": 0, "water": 0, "sand": 0, "three_putt": 0,
+		})
+
+	# 4. Satisfaction.
+	var sat_total := 0.0
+	for p in players.size():
+		var g: Dictionary = players[p]
+		var taste: Dictionary = GolferTypes.get_type(g.type).taste
+		var temper := lerpf(TEMPER_IMPATIENT, TEMPER_PATIENT, g.temperament)
+		var expect_over := lerpf(EXPECT_OVER_PAR_BEGINNER, EXPECT_OVER_PAR_EXPERT, g.skill)
+		var pts_sum := 0.0
+		var total := 0
+		var par_total := 0
+		for hi in n_holes:
+			var h: Dictionary = results[p][hi]
+			var info: Dictionary = hole_info[hi]
+			var pts := hole_points(h, info, taste, temper, expect_over)
+			pts_sum += pts
+			total += h.strokes
+			par_total += h.par
+			info.points += pts
+			info.strokes += h.strokes
+			if h.facts.water > 0:
+				info.water += 1
+			if h.facts.sand > 0:
+				info.sand += 1
+			if h.facts.putts >= 3:
+				info.three_putt += 1
+			_add(feed, "Hole %d: %s" % [open[hi] + 1, h.thought])
+		var price_term := lerpf(PRICE_BONUS, PRICE_PENALTY, clampf(g.price_ratio, 0.0, 1.0))
+		var sat := clampf(START_SATISFACTION + pts_sum / n_holes * HOLE_POINTS_SCALE + price_term, 0.0, 100.0)
+		sat_total += sat
+		_add(feed, course_comment(sat, g.price_ratio))
+		report.golfers.append({
+			"name": g.name, "type": g.type, "total": total, "par_total": par_total,
+			"satisfaction": roundi(sat),
+		})
+
+	report.visitors = players.size()
+	report.avg_satisfaction = sat_total / players.size() if players.size() > 0 else 0.0
+
+	for hi in n_holes:
+		var info: Dictionary = hole_info[hi]
+		var n := maxf(1.0, players.size())
+		report.hole_stats.append({
+			"hole": open[hi] + 1,
+			"par": course.par_of(open[hi]),
+			"avg_strokes": info.strokes / n,
+			"water_share": info.water / n,
+			"sand_share": info.sand / n,
+			"three_putt_share": info.three_putt / n,
+			# GUESS: 2.5 stars for a neutral hole, one star per 3 points.
+			"rating": clampf(2.5 + info.points / n / 3.0, 0.0, 5.0) if players.size() > 0 else 0.0,
+		})
+
+	report.feed = top_feed(feed, FEED_SIZE)
+
+	# 5. Money and reputation.
+	var income := price * players.size()
+	if players.size() > 0:
+		var target := clampf(report.avg_satisfaction / 100.0 * MAX_REPUTATION, 0.0, MAX_REPUTATION)
+		reputation = clampf(reputation + (target - reputation) * REPUTATION_RATE, 0.0, MAX_REPUTATION)
+	_finish_day(report, income, upkeep)
+	return report
+
+
+func _finish_day(report: Dictionary, income: int, upkeep: int) -> void:
+	money += income - upkeep
+	report.income = income
+	report.profit = income - upkeep
+	report.money = money
+	report.reputation = reputation
+	day += 1
+	history.append(report)
+	while history.size() > HISTORY_DAYS:
+		history.pop_front()
+
+
+## Satisfaction points for one played hole. h: {strokes, par, facts}.
+## info: {length, scenery, challenge} each 0..1. Positive is good.
+static func hole_points(h: Dictionary, info: Dictionary, taste: Dictionary, temper: float, expect_over: float) -> float:
+	var f: Dictionary = h.facts
+	var diff: int = h.strokes - h.par
+	# Score against what this golfer expects of themself.
+	var vs_expect := expect_over - diff
+	var score_pts := clampf(vs_expect * PTS_PER_STROKE_VS_EXPECT, -PTS_SCORE_CAP, PTS_SCORE_CAP)
+	var bad := 0.0
+	var good := 0.0
+	if score_pts < 0.0:
+		bad += score_pts
+	else:
+		good += score_pts
+	bad += (f.water + f.oob) * PTS_PENALTY
+	if f.putts >= 3:
+		bad += PTS_THREE_PUTT
+	if not f.holed:
+		bad += PTS_PICKED_UP
+	if f.holed and diff <= -2:
+		good += PTS_EAGLE
+	elif f.holed and diff == -1:
+		good += PTS_BIRDIE
+	# Taste. Challenge and length are centred so a middling hole is neutral.
+	var t := 0.0
+	t += taste.challenge * (info.challenge - 0.35) # GUESS centre
+	t += taste.length * (info.length - 0.4) # GUESS centre
+	if f.water == 0 and f.trees == 0:
+		t += taste.scenery * info.scenery
+	t += taste.easy * clampf(vs_expect / 2.0, -1.0, 1.0)
+	return good + bad * temper + t * PTS_TASTE
+
+
+## 0..1: how much trees and water frame the tee-cup line without being on it.
+static func scenery_of(course, i: int) -> float:
+	var a: Vector2 = course.cell_center(course.holes[i].tee)
+	var b: Vector2 = course.cell_center(course.holes[i].cup)
+	var r := SCENERY_RADIUS
+	var x0 := maxi(0, floori(minf(a.x, b.x) - r))
+	var x1 := mini(course.W - 1, ceili(maxf(a.x, b.x) + r))
+	var y0 := maxi(0, floori(minf(a.y, b.y) - r))
+	var y1 := mini(course.H - 1, ceili(maxf(a.y, b.y) + r))
+	var near := 0
+	var pretty := 0
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			var p := Vector2(x + 0.5, y + 0.5)
+			var d := p.distance_to(Geometry2D.get_closest_point_to_segment(p, a, b))
+			if d > r:
+				continue
+			near += 1
+			if d < SCENERY_IN_PLAY:
+				continue
+			var t: int = course.get_cell(Vector2i(x, y))
+			if t == T.TREES or t == T.WATER:
+				pretty += 1
+	if near == 0:
+		return 0.0
+	return clampf(float(pretty) / near / SCENERY_FULL, 0.0, 1.0)
+
+
+## One course-level remark from a golfer, given satisfaction and price ratio.
+static func course_comment(sat: float, price_ratio: float) -> String:
+	if price_ratio > PRICEY_RATIO and sat < 55.0: # GUESS
+		return "Too expensive for what it is."
+	if sat >= 70.0: # GUESS
+		return "I'd come back." if price_ratio > VALUE_RATIO else "Great value for money."
+	if sat < 40.0: # GUESS
+		return "Not coming back here."
+	if price_ratio <= VALUE_RATIO:
+		return "Great value for money."
+	return "It was all right."
+
+
+static func top_feed(feed: Dictionary, n: int) -> Array:
+	var keys: Array = feed.keys()
+	keys.sort_custom(func(a, b): return feed[a] > feed[b] or (feed[a] == feed[b] and a < b))
+	var out: Array = []
+	for k in keys.slice(0, n):
+		out.append([k, feed[k]])
+	return out
+
+
+static func _add(feed: Dictionary, text: String) -> void:
+	feed[text] = feed.get(text, 0) + 1
+
+
+# --- Save and load -----------------------------------------------------------
+
+func to_dict() -> Dictionary:
+	return {
+		"version": SAVE_VERSION, "money": money, "green_fee_per_hole": green_fee_per_hole,
+		"reputation": reputation, "day": day,
+	}
+
+
+## Returns "" on success, or an error message. History is not saved.
+func from_dict(d: Dictionary) -> String:
+	if int(d.get("version", 0)) != SAVE_VERSION:
+		return "unknown club save version"
+	money = int(d.get("money", START_MONEY))
+	green_fee_per_hole = maxi(0, int(d.get("green_fee_per_hole", DEFAULT_FEE)))
+	reputation = clampf(float(d.get("reputation", START_REPUTATION)), 0.0, MAX_REPUTATION)
+	day = maxi(1, int(d.get("day", 1)))
+	history = []
+	return ""

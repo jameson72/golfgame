@@ -80,11 +80,24 @@ func cell_center(c: Vector2i) -> Vector2:
 	return Vector2(c.x + 0.5, c.y + 0.5)
 
 
-func paint(center: Vector2i, t: int, radius: int) -> void:
+## The cells a round brush of this radius covers, clipped to the map.
+func cells_in_brush(center: Vector2i, radius: int) -> Array:
+	var out: Array = []
 	for dy in range(-radius, radius + 1):
 		for dx in range(-radius, radius + 1):
-			if dx * dx + dy * dy <= radius * radius + radius:
-				set_cell(center + Vector2i(dx, dy), t)
+			var c := center + Vector2i(dx, dy)
+			if dx * dx + dy * dy <= radius * radius + radius and in_bounds(c):
+				out.append(c)
+	return out
+
+
+func paint(center: Vector2i, t: int, radius: int) -> void:
+	paint_cells(cells_in_brush(center, radius), t)
+
+
+func paint_cells(cells: Array, t: int) -> void:
+	for c in cells:
+		set_cell(c, t)
 	changed.emit()
 
 
