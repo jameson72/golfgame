@@ -26,6 +26,7 @@ New to Godot or git? Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.m
 | \\ or the toolbar | Level ground: drag to flatten to the height where you started |
 | Ctrl+Z | Undo the last edit |
 | Space | Play the current hole |
+| P | Play it yourself (see below) |
 
 Side panel: pick the hole with `<` and `>`, add one with `+`, remove the current one with `-`.
 **Play hole** and **Play round** animate one golfer. **Sim 50** plays every hole 50 times instantly and fills the
@@ -72,6 +73,26 @@ island green, water to carry, dogleg, bunkered green, tree-lined, risk and rewar
 the hole name. Each golfer type likes some and dislikes others (a touring pro loves an island green, a weekend
 duffer dreads it), and the report names a signature hole when one stands out.
 
+## Play it yourself
+Press **P** (or **Play it yourself** in the side panel), pick one of three pros, and play the course from the
+current hole on. The side panel turns into your swing panel.
+
+| Input | Does |
+| --- | --- |
+| Left click or drag on the course | Aim. The caddie picks a club to reach that spot |
+| W / S | Longer / shorter club (the putter is the shortest) |
+| C | Back to the caddie's suggested aim |
+| Hold Space, let go | Swing: the power bar fills while you hold; let go at the white mark for the distance you aimed at. Past full is an overswing (longer, wilder) |
+| Space again | Timing: tap as the needle crosses the green band. Early pulls left, late pushes right, the red ends are mishits |
+| Esc | Stop playing |
+| Arrows, middle drag, wheel, Q / E | Camera as usual |
+
+The dotted arc shows where a pure strike comes down (allowing for the climb), the ring how wide misses go,
+coloured by what's there, and the dashed line the roll. On the green the putter's dotted line shows how the
+putt starts to break. Your full shots use the same flight and roll code as the simulated golfers
+(`golfer_sim.gd resolve_flight`); putts roll for real over the slope (`scripts/sim/player_golf.gd`).
+Scores go on the scorecard's Score row.
+
 ## How the golfer plays
 - Each tile is 10 yards. Par comes from straight-line hole length (up to 250 yds par 3, up to 470 par 4, else par 5).
 - Before each shot the golfer looks at a fan of possible landing spots and picks the one that leaves the
@@ -87,6 +108,7 @@ duffer dreads it), and the report names a signature hole when one stands out.
 | `scripts/sim/` | Rules and data, no drawing: terrain table, course grid and holes, golfer simulation, thoughts, golfer types, buildings, the day timeline (who walks where, who waits), the club (money, fees, upkeep, reputation, a simulated day) |
 | `scripts/view/` | Drawing: the course (tiles, trees, flags, rotation) and the overlay (golfer, ball, trails, thought bubble) |
 | `scripts/ui/` | The scorecard and the end-of-day report |
+| `scripts/play/` | Playing the course yourself: swing meter, aiming preview, hole flow |
 | `scripts/main.gd` | The main scene: toolbar, side panel, input, camera, animation |
 | `assets/` | Pixel art used by the game, built from the design folder by `tools/build_assets.py` (see `assets/README.md`) |
 | `tests/` | Headless tests (see `tests/README.md`) |

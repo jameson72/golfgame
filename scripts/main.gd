@@ -16,6 +16,7 @@ const DayReport = preload("res://scripts/ui/day_report.gd")
 const PixelTheme = preload("res://scripts/ui/pixel_theme.gd")
 const Buildings = preload("res://scripts/sim/buildings.gd")
 const Goals = preload("res://scripts/sim/goals.gd")
+const PlayMode = preload("res://scripts/play/play_mode.gd")
 ## Toolbar icons, in tool order (terrains, then tee and cup).
 const TOOL_ICONS := [
 	preload("res://assets/ui/icon_rough.png"), preload("res://assets/ui/icon_fairway.png"),
@@ -91,6 +92,10 @@ var level_height := -1
 var suppress_goals := false
 var goals_dialog: AcceptDialog
 var day_report: AcceptDialog
+## Playing the course yourself, as one of the pros.
+var play: Node2D
+## The building and club side panel (hidden while playing yourself).
+var side_panel: PanelContainer
 
 
 func _ready() -> void:
@@ -111,6 +116,9 @@ func _ready() -> void:
 	crowd.setup(view, objects)
 	objects.crowd = crowd
 	crowd.finished.connect(_on_day_replay_done)
+	play = PlayMode.new()
+	play.host = self
+	add_child(play)
 	camera = Camera2D.new()
 	camera.zoom = Vector2(1.6, 1.6)
 	add_child(camera)
@@ -123,7 +131,7 @@ func _ready() -> void:
 	suppress_goals = false
 	_focus_hole(0, false)
 	_log("[b]Welcome![/b] Paint terrain, place tees and cups, then press [b]Play round[/b].")
-	_log("Q and E rotate the view.")
+	_log("Q and E rotate the view. Press [b]P[/b] to take a pro out and play the course yourself.")
 	_log("Set a green fee and press [b]Open for a day[/b] to let the public play. Building costs money unless Sandbox is on.")
 	_log("Play wears the greens: keep enough greenskeepers. [b]Goals[/b] (top bar) suggests what to aim for.")
 	_update_money()
@@ -190,6 +198,7 @@ func _build_ui() -> void:
 
 	# Side panel.
 	var side_bg := PanelContainer.new()
+	side_panel = side_bg
 	side_bg.position = Vector2(1130, 44)
 	side_bg.custom_minimum_size = Vector2(266, 600)
 	layer.add_child(side_bg)
@@ -237,6 +246,9 @@ func _build_ui() -> void:
 	_add_button(play_row, "Play hole", _on_play_hole)
 	_add_button(play_row, "Play round", _on_play_round)
 	_add_button(play_row, "Sim %d" % SIM_COUNT, _on_sim_many)
+	var you_row := HBoxContainer.new()
+	side.add_child(you_row)
+	_add_button(you_row, "Play it yourself (P)", _on_play_yourself)
 
 	var club_row := HBoxContainer.new()
 	side.add_child(club_row)
@@ -462,7 +474,10 @@ func _rotate(dir: int) -> void:
 		# A focus move was under way: redo it for the new view instead.
 		camera_tween.kill()
 		view.rotation_steps += dir
-		_focus_hole(course.current, false)
+		if play.active:
+			play.reframe(false)
+		else:
+			_focus_hole(course.current, false)
 	else:
 		var center_tile: Vector2 = view.screen_to_tile(camera.position)
 		view.rotation_steps += dir
@@ -472,21 +487,32 @@ func _rotate(dir: int) -> void:
 
 ## Centre the camera between the tee and cup of hole i.
 func _focus_hole(i: int, smooth: bool = true) -> void:
-	var target: Vector2
-	var zoom := 1.0
 	if course.hole_ready(i):
 		var h: Dictionary = course.holes[i]
-		var a: Vector2 = view.tile_to_screen(course.cell_center(h.tee))
-		var b: Vector2 = view.tile_to_screen(course.cell_center(h.cup))
-		target = (a + b) * 0.5
-		# Fit the hole, with a margin, into the part of the screen the panels leave free.
-		var extent := (a - b).abs() + Vector2(160, 140)
-		zoom = clampf(minf(VIEW_FREE.size.x / extent.x, VIEW_FREE.size.y / extent.y), 0.7, 2.0)
+		await frame_tiles(course.cell_center(h.tee), course.cell_center(h.cup), smooth)
 	else:
-		target = view.map_center_screen()
-	# Offset so the hole sits in the middle of the free area, not under the side panel.
+		await _move_camera(view.map_center_screen(), 1.0, smooth)
+
+
+## Centre the camera on the map points a and b, zoomed to fit both (up to max_zoom).
+func frame_tiles(a_tile: Vector2, b_tile: Vector2, smooth: bool = true, max_zoom: float = 2.0) -> void:
+	var a: Vector2 = view.tile_to_screen(a_tile)
+	var b: Vector2 = view.tile_to_screen(b_tile)
+	# Fit both, with a margin, into the part of the screen the panels leave free.
+	var extent := (a - b).abs() + Vector2(160, 140)
+	var zoom := clampf(minf(VIEW_FREE.size.x / extent.x, VIEW_FREE.size.y / extent.y), 0.7, max_zoom)
+	await _move_camera((a + b) * 0.5, zoom, smooth)
+
+
+## Camera position that puts world point p in the middle of the free screen area.
+func camera_target_for(p: Vector2, zoom: float) -> Vector2:
 	var screen_mid := get_viewport_rect().size * 0.5
-	target -= (VIEW_FREE.get_center() - screen_mid) / zoom
+	return p - (VIEW_FREE.get_center() - screen_mid) / zoom
+
+
+func _move_camera(target: Vector2, zoom: float, smooth: bool) -> void:
+	# Offset so the point sits in the middle of the free area, not under the side panel.
+	target = camera_target_for(target, zoom)
 	if camera_tween != null and camera_tween.is_valid():
 		camera_tween.kill()
 	if smooth:
@@ -535,22 +561,29 @@ func _process(delta: float) -> void:
 	if get_viewport().gui_get_focus_owner() is LineEdit:
 		return # typing a fee, not panning
 	var move := Vector2.ZERO
-	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+	# While playing yourself, W and S change clubs: only the arrow keys pan.
+	var wasd: bool = not play.active
+	if (wasd and Input.is_key_pressed(KEY_A)) or Input.is_key_pressed(KEY_LEFT):
 		move.x -= 1
-	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+	if (wasd and Input.is_key_pressed(KEY_D)) or Input.is_key_pressed(KEY_RIGHT):
 		move.x += 1
-	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+	if (wasd and Input.is_key_pressed(KEY_W)) or Input.is_key_pressed(KEY_UP):
 		move.y -= 1
-	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+	if (wasd and Input.is_key_pressed(KEY_S)) or Input.is_key_pressed(KEY_DOWN):
 		move.y += 1
 	if move != Vector2.ZERO:
 		camera.position += move.normalized() * PAN_SPEED * delta / camera.zoom.x
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if play.active:
+		_play_mode_input(event)
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k: int = event.keycode
-		if k == KEY_Z and event.ctrl_pressed:
+		if k == KEY_P:
+			_on_play_yourself()
+		elif k == KEY_Z and event.ctrl_pressed:
 			_undo()
 		elif k >= KEY_1 and k <= KEY_9:
 			_select_tool(k - KEY_1)
@@ -610,6 +643,31 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif painting:
 			_apply_at_mouse()
 		_update_hover()
+
+
+## While playing yourself: the round gets the input first; the camera keeps
+## rotate, zoom and middle-drag pan.
+func _play_mode_input(event: InputEvent) -> void:
+	if play.handle_input(event):
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_Q:
+			_rotate(-1)
+		elif event.keycode == KEY_E:
+			_rotate(1)
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		match mb.button_index:
+			MOUSE_BUTTON_WHEEL_UP:
+				if mb.pressed:
+					camera.zoom = (camera.zoom * 1.1).clamp(Vector2(0.5, 0.5), Vector2(4, 4))
+			MOUSE_BUTTON_WHEEL_DOWN:
+				if mb.pressed:
+					camera.zoom = (camera.zoom / 1.1).clamp(Vector2(0.5, 0.5), Vector2(4, 4))
+			MOUSE_BUTTON_MIDDLE:
+				panning = mb.pressed
+	elif event is InputEventMouseMotion and panning:
+		camera.position -= (event as InputEventMouseMotion).relative / camera.zoom.x
 
 
 ## Paint the brush at cell with terrain t, paying for it unless in sandbox mode.
@@ -969,6 +1027,19 @@ func _check_hole(i: int) -> bool:
 	return true
 
 
+func _on_play_yourself() -> void:
+	if busy:
+		return
+	var any := false
+	for i in course.hole_count():
+		if course.hole_ready(i) and course.hole_problem(i) == "":
+			any = true
+	if not any:
+		_log("[color=orange]Finish a hole (tee and cup) before playing it.[/color]")
+		return
+	play.choose_pro()
+
+
 func _on_play_hole() -> void:
 	if busy or not _check_hole(course.current):
 		return
@@ -1007,6 +1078,7 @@ func _on_play_round() -> void:
 ## One golfer plays hole i with animation, then shares a thought.
 func _play_animated(i: int) -> void:
 	overlay.clear()
+	overlay.character = "golfer_a"
 	var sim = GolferSim.new()
 	sim.skill = skill
 	course.current = i
@@ -1065,13 +1137,26 @@ func _animate_shot(shot: Dictionary) -> void:
 
 	var tw := create_tween()
 	var carry := from.distance_to(land)
-	if putt:
+	if putt and shot.has("path"):
+		# A rolled putt: follow its real path (one point per physics step) at real speed.
+		var path: PackedVector2Array = shot.path
+		var dt: float = shot.get("path_dt", 1.0 / 60.0)
+		var dur := dt * maxi(1, path.size() - 1)
+		tw.tween_method(_set_ball_on_path.bind(path, dt), 0.0, dur, dur)
+		await tw.finished
+		overlay.add_trail(from, shot.rest, shot.rest, shot.penalty > 0)
+		if shot.penalty > 0:
+			overlay.show_splash(path[path.size() - 1])
+			overlay.show_ball = false
+			await get_tree().create_timer(0.6).timeout
+			overlay.set_ball(rest, 0.0)
+	elif putt:
 		tw.tween_method(func(t: float) -> void: overlay.set_ball(from.lerp(rest, ease(t, 0.4)), 0.0),
 			0.0, 1.0, 0.4 + from.distance_to(rest) * 1.5)
 		await tw.finished
 		overlay.add_trail(from, rest, rest, false)
 	else:
-		var peak := clampf(carry * 0.3, 0.3, 5.0)
+		var peak := clampf(carry * shot.get("loft", 0.3), 0.3, 5.0)
 		tw.tween_method(func(t: float) -> void: overlay.set_ball(from.lerp(land, t), sin(PI * t) * peak),
 			0.0, 1.0, 0.35 + carry * 0.035)
 		if shot.penalty == 0 and rest != land:
@@ -1087,6 +1172,10 @@ func _animate_shot(shot: Dictionary) -> void:
 			overlay.set_ball(rest, 0.0)
 	await get_tree().create_timer(0.2).timeout
 	await _walk(from, rest)
+
+
+func _set_ball_on_path(t: float, path: PackedVector2Array, dt: float) -> void:
+	overlay.set_ball(path[clampi(int(t / dt), 0, path.size() - 1)], 0.0)
 
 
 ## Plays frames first..last of a golfer animation strip.

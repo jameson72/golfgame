@@ -116,25 +116,36 @@ func _full_shot(course, pos: Vector2, cup: Vector2, lie: int, on_tee: bool, rng:
 	var dir := aim.normalized().rotated(deg_to_rad(rng.randfn(0.0, spread_deg)))
 	# Hills: the golfer swings for the distance the shot plays (longer uphill),
 	# and the ball comes down that much shorter on the flat map.
-	var climb := _climb(course, pos, target)
+	var climb := climb(course, pos, target)
 	var carry := maxf(0.2, (planned + climb) * (1.0 + rng.randfn(0.0, dist_sd)) - climb)
 	# GUESS: weaker golfers sometimes mishit (top or chunk) and the ball goes nowhere near.
 	var mishit := rng.randf() < lerpf(MISHIT_BEGINNER, MISHIT_EXPERT, skill)
 	if mishit:
 		carry *= rng.randf_range(0.3, 0.6)
 		dir = dir.rotated(deg_to_rad(rng.randfn(0.0, spread_deg)))
-	var land := pos + dir * carry
-
 	var shot := {
-		"from": pos, "land": land, "rest": land, "kind": "full",
+		"from": pos, "land": pos, "rest": pos, "kind": "full",
 		"club": club_name(planned * course.YARDS_PER_TILE, on_tee),
 		"lie": "Tee" if on_tee else T.NAMES[lie], "outcome": "",
-		"yards": roundi(carry * course.YARDS_PER_TILE), "holed": false, "penalty": 0,
+		"yards": 0, "holed": false, "penalty": 0,
 		"mishit": mishit, "tree_hit": false,
 	}
+	return resolve_flight(course, pos, cup, dir, carry, shot, rng)
+
+
+## Flies a struck ball and settles it: trees, buildings, out of bounds, water and
+## the roll out. Shared by the simulated golfers and the player's own shots, so
+## both obey the same physics. dir: unit direction, carry: tiles on the flat map.
+## Fills in land, rest, yards, holed, penalty, tree_hit and outcome of shot.
+func resolve_flight(course, pos: Vector2, cup: Vector2, dir: Vector2, carry: float,
+		shot: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
+	var land := pos + dir * carry
+	shot.land = land
+	shot.rest = land
+	shot.yards = roundi(carry * course.YARDS_PER_TILE)
 
 	# Trees near the start or end of the flight, where the ball is low, can stop it.
-	var hit := _tree_hit(course, pos, land)
+	var hit := tree_hit(course, pos, land)
 	if hit != Vector2(-1, -1) and rng.randf() < TREE_HIT_CHANCE:
 		var back := (pos - hit).normalized()
 		land = hit + back * rng.randf_range(0.2, 1.0)
@@ -161,8 +172,25 @@ func _full_shot(course, pos: Vector2, cup: Vector2, lie: int, on_tee: bool, rng:
 		shot.outcome = "Water, +1"
 		return shot
 
-	# Roll out, stopping early in sand, trees, water edge or the map edge. On a
-	# slope the ball is pulled downhill and runs further downhill, less uphill.
+	var settled := roll_out(course, land, dir, carry, cup)
+	shot.rest = settled.rest
+	shot.holed = settled.holed
+	if shot.holed:
+		shot.outcome = "Holed out!"
+	else:
+		shot.outcome = T.NAMES[course.play_at(shot.rest)]
+		if shot.tree_hit:
+			shot.outcome = "Hit a tree, " + shot.outcome.to_lower()
+	return shot
+
+
+## Rolls a ball out from where it landed, stopping early in sand, trees, water
+## edge or the map edge. On a slope the ball is pulled downhill and runs further
+## downhill, less uphill. Returns {rest, holed}.
+func roll_out(course, land: Vector2, dir: Vector2, carry: float, cup: Vector2) -> Dictionary:
+	var land_lie: int = course.play_at(land)
+	if land_lie < 0 or land_lie == T.WATER:
+		return {"rest": land, "holed": false}
 	var slope: Vector2 = course.slope_at(land)
 	var roll_dir := (dir - slope * ROLL_PULL).normalized()
 	var roll: float = carry * T.ROLL[land_lie] * clampf(1.0 - slope.dot(roll_dir) * ROLL_SLOPE, 0.3, 2.5)
@@ -177,26 +205,16 @@ func _full_shot(course, pos: Vector2, cup: Vector2, lie: int, on_tee: bool, rng:
 		rest = nxt
 		travelled += step
 		if rest.distance_to(cup) < 0.12:
-			shot.rest = cup
-			shot.holed = true
-			shot.outcome = "Holed out!"
-			return shot
+			return {"rest": cup, "holed": true}
 		if t == T.SAND or t == T.TREES:
 			break
 	if rest.distance_to(cup) < 0.12:
-		rest = cup
-		shot.holed = true
-		shot.outcome = "Holed out!"
-	shot.rest = rest
-	if not shot.holed:
-		shot.outcome = T.NAMES[course.play_at(rest)]
-		if shot.tree_hit:
-			shot.outcome = "Hit a tree, " + shot.outcome.to_lower()
-	return shot
+		return {"rest": cup, "holed": true}
+	return {"rest": rest, "holed": false}
 
 
 ## Extra tiles a shot from a to b plays because of the climb (negative downhill).
-static func _climb(course, a: Vector2, b: Vector2) -> float:
+static func climb(course, a: Vector2, b: Vector2) -> float:
 	return course.elevation_yards(a, b) / course.YARDS_PER_TILE
 
 
@@ -207,7 +225,7 @@ func choose_target(course, pos: Vector2, cup: Vector2, max_carry: float, spread_
 	var d := to_cup.length()
 	var base := to_cup.angle()
 	var candidates: Array[Vector2] = []
-	if d + _climb(course, pos, cup) <= max_carry:
+	if d + climb(course, pos, cup) <= max_carry:
 		candidates.append(cup)
 	for ai in range(-9, 10):
 		var a := base + deg_to_rad(ai * 5.0)
@@ -216,7 +234,7 @@ func choose_target(course, pos: Vector2, cup: Vector2, max_carry: float, spread_
 			if dist > d + 1.5:
 				continue
 			var c := pos + Vector2.from_angle(a) * dist
-			if dist + _climb(course, pos, c) > max_carry * 1.02:
+			if dist + climb(course, pos, c) > max_carry * 1.02:
 				continue # too far once the climb is counted
 			candidates.append(c)
 
@@ -227,7 +245,7 @@ func choose_target(course, pos: Vector2, cup: Vector2, max_carry: float, spread_
 		var risk := 0.0
 		for o in [Vector2.ZERO, Vector2(r, 0), Vector2(-r, 0), Vector2(0, r), Vector2(0, -r)]:
 			risk += _avoid_at(course, c + o)
-		if _tree_hit(course, pos, c) != Vector2(-1, -1):
+		if tree_hit(course, pos, c) != Vector2(-1, -1):
 			risk += TREE_LINE_AVOID
 		var score := c.distance_to(cup) + risk / 5.0
 		if score < best_score:
@@ -239,7 +257,7 @@ func choose_target(course, pos: Vector2, cup: Vector2, max_carry: float, spread_
 ## First tree the ball passes while it is low (near the start or the end of the
 ## flight), or (-1, -1). The golfer's own spot and the tile around it don't count,
 ## so a ball in the trees can be played out.
-func _tree_hit(course, from: Vector2, to: Vector2) -> Vector2:
+func tree_hit(course, from: Vector2, to: Vector2) -> Vector2:
 	var d := from.distance_to(to)
 	if d < 0.5:
 		return Vector2(-1, -1)

@@ -18,6 +18,8 @@ var show_ball := false
 var golfer := Vector2.ZERO
 var golfer_facing := Vector2(1, 0) # tile units, direction the golfer looks
 var show_golfer := false
+## Which character set the golfer is drawn with (see character_sprites.gd).
+var character := "golfer_a"
 ## "idle", or an animation strip name (see character_sprites.gd); golfer_frame picks the frame.
 var golfer_anim := "idle"
 var golfer_frame := 0
@@ -56,7 +58,7 @@ func set_golfer_anim(anim: String, frame: int, toward_viewer: bool = false) -> v
 
 
 func strip_length(anim: String) -> int:
-	return CharacterSprites.strip_length(CharacterSprites.load_set("golfer_a"), anim)
+	return CharacterSprites.strip_length(CharacterSprites.load_set(character), anim)
 
 
 func add_trail(from: Vector2, land: Vector2, rest: Vector2, penalty: bool) -> void:
@@ -104,7 +106,7 @@ func golfer_sprite() -> Dictionary:
 		return {}
 	var gs := _golfer_screen()
 	var face: Vector2 = view.tile_to_screen(golfer + golfer_facing) - view.tile_to_screen(golfer)
-	var f := CharacterSprites.frame(CharacterSprites.load_set("golfer_a"), gs, face, golfer_anim, golfer_frame, face_viewer)
+	var f := CharacterSprites.frame(CharacterSprites.load_set(character), gs, face, golfer_anim, golfer_frame, face_viewer)
 	f.depth = view.depth_of(golfer)
 	return f
 
