@@ -36,7 +36,6 @@ var club := 0
 ## True once the player picks a club by hand; aiming then stops re-picking it.
 var club_locked := false
 var power := 0.0
-var power_dir := 1.0
 var needle := -1.0
 var shot_power := 0.0
 var needed := 0.0
@@ -351,7 +350,6 @@ func _on_swing_key() -> void:
 		AIM:
 			state = POWER
 			power = 0.0
-			power_dir = 1.0
 			aiming_drag = false
 			_update_hud()
 		TIMING:
@@ -374,20 +372,18 @@ func _process(delta: float) -> void:
 		return
 	match state:
 		POWER:
-			power += power_dir * delta / POWER_TIME
-			if power >= PlayerGolf.OVERSWING_MAX:
-				power = PlayerGolf.OVERSWING_MAX
-				power_dir = -1.0
-			elif power <= 0.0:
-				power = 0.0
-				power_dir = 1.0
+			# Held past the end, the bar starts again from empty.
+			power += delta / POWER_TIME
+			if power > PlayerGolf.OVERSWING_MAX:
+				power = fmod(power, PlayerGolf.OVERSWING_MAX)
 			meter.queue_redraw()
 		TIMING:
 			var stat: float = golf.pro.putting if club == PlayerGolf.PUTTER else golf.pro.accuracy
 			needle += 2.0 * delta / lerpf(NEEDLE_TIME_MIN, NEEDLE_TIME_MAX, stat)
+			# Past the right end the needle starts again from the left, until Space is tapped.
+			if needle > 1.0:
+				needle -= 2.0
 			meter.queue_redraw()
-			if needle >= 1.0:
-				_strike(1.0)
 	if following and host.overlay.show_ball:
 		var cam: Camera2D = host.camera
 		var want: Vector2 = host.camera_target_for(host.view.tile_to_screen(host.overlay.ball), cam.zoom.x)
@@ -544,9 +540,9 @@ func _update_hud() -> void:
 		AIM:
 			hint.text = "Click or drag on the course to aim.  W/S: change club.  C: caddie's aim.\nHold Space to swing, let go at the white mark for the distance you want."
 		POWER:
-			hint.text = "Let go of Space at the white mark. Past full is an overswing: longer but wilder."
+			hint.text = "Let go of Space at the white mark. Past full is an overswing: longer but wilder. Keep holding and the bar starts again."
 		TIMING:
-			hint.text = "Tap Space as the needle crosses the green band."
+			hint.text = "Tap Space as the needle crosses the green band. It keeps sweeping until you do."
 		BUSY:
 			hint.text = ""
 		HOLE_DONE:
