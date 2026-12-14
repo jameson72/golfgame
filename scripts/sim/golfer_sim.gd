@@ -216,10 +216,12 @@ func _tree_hit(course, from: Vector2, to: Vector2) -> Vector2:
 	if d < 0.5:
 		return Vector2(-1, -1)
 	var steps := int(d / 0.25)
-	for i in range(1, steps + 1):
+	# Only the low parts of the flight: the start and the end.
+	var low := floori(LOW_FLIGHT * steps)
+	var high := ceili((1.0 - LOW_FLIGHT) * steps)
+	var idx: Array = range(1, mini(low, steps) + 1) + range(maxi(high, low + 1), steps + 1)
+	for i in idx:
 		var u := float(i) / steps
-		if u > LOW_FLIGHT and u < 1.0 - LOW_FLIGHT:
-			continue
 		var p := from.lerp(to, u)
 		if p.distance_to(from) < 1.2:
 			continue

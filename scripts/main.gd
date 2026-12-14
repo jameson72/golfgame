@@ -753,9 +753,15 @@ func _on_run_week() -> void:
 	if busy:
 		return
 	overlay.clear()
+	busy = true
 	var reports: Array = []
 	for d in 7:
+		money_label.text = "Running the week: day %d of 7..." % (d + 1)
+		# Let the screen update between days (an 18-hole day takes a few seconds).
+		await get_tree().process_frame
+		await get_tree().process_frame
 		reports.append(club.simulate_day(course, rng))
+	busy = false
 	undo_stack.clear()
 	_update_money()
 	_refresh_panels()

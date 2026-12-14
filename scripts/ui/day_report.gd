@@ -34,7 +34,7 @@ func show_report(r: Dictionary) -> void:
 		if not parts.is_empty():
 			s += ", ".join(parts) + "\n"
 		s += "Average happiness: %d / 100\n" % roundi(r.avg_satisfaction)
-		s += "Pace of play: %s\n\n" % pace_text(r.get("avg_wait", 0.0))
+		s += "Pace of play: %s\n\n" % pace_text(r.get("avg_wait_per_hole", 0.0))
 	s += "[b]Money[/b]\n"
 	s += "Green fees  [color=lightgreen]+$%s[/color]\n" % _money(r.get("fees", r.income))
 	if r.get("shop_income", 0) > 0:
@@ -111,7 +111,7 @@ static func week_text(reports: Array, course) -> String:
 			continue
 		var col := "lightgreen" if r.profit >= 0 else "salmon"
 		s += "Day %d: %d golfers, happiness %d, pace %s, profit [color=%s]%s$%s[/color]\n" % [
-			r.day, r.visitors, roundi(r.avg_satisfaction), pace_text(r.get("avg_wait", 0.0)).split(",")[0],
+			r.day, r.visitors, roundi(r.avg_satisfaction), pace_text(r.get("avg_wait_per_hole", 0.0)).split(",")[0],
 			col, "+" if r.profit >= 0 else "-", _money(absi(r.profit))]
 		for f in r.feed:
 			feed[f[0]] = feed.get(f[0], 0) + f[1]
@@ -127,7 +127,7 @@ static func week_text(reports: Array, course) -> String:
 				conds.append("%d: %d%%" % [i + 1, roundi(course.holes[i].get("condition", 100.0))])
 		s += "[b]Condition now[/b] (hole: %%)\n%s\n\n" % ", ".join(PackedStringArray(conds))
 	if not feed.is_empty():
-		s += "[b]Heard most this week[/b]\n"
+		s += "[b]Heard often this week[/b]\n"
 		var keys: Array = feed.keys()
 		keys.sort_custom(func(a, b): return feed[a] > feed[b] or (feed[a] == feed[b] and a < b))
 		for k in keys.slice(0, 8):
@@ -154,13 +154,13 @@ static func money_text(v: int) -> String:
 	return ("-$" if v < 0 else "$") + _money(v)
 
 
-## Average tee wait per golfer (replay seconds) as words. GUESS thresholds.
-static func pace_text(avg_wait: float) -> String:
-	if avg_wait < 4.0:
+## Average tee wait per golfer per hole (replay seconds) as words. GUESS thresholds.
+static func pace_text(wait_per_hole: float) -> String:
+	if wait_per_hole < 1.3:
 		return "brisk, hardly any waiting"
-	if avg_wait < 10.0:
+	if wait_per_hole < 3.3:
 		return "steady, a little waiting on tees"
-	if avg_wait < 20.0:
+	if wait_per_hole < 6.7:
 		return "slow, golfers queue on tees"
 	return "crawling, long queues on tees"
 

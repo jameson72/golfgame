@@ -108,9 +108,14 @@ const CONDITION_OK := 75.0
 const CONDITION_GREAT := 90.0
 const PTS_CONDITION := -8.0
 const PTS_GREAT_CONDITION := 1.0
-## Each marshal makes golfers walk and dawdle this much faster, up to MARSHAL_MAX. GUESS
-const MARSHAL_SPEEDUP := 0.15
-const MARSHAL_MAX := 1.6
+## Marshals make golfers walk and dawdle less. The first ones help most: the
+## speed-up approaches MARSHAL_MAX_BOOST, closing MARSHAL_TAPER of the remaining
+## gap with each marshal. GUESS
+const MARSHAL_MAX_BOOST := 0.7
+const MARSHAL_TAPER := 0.22
+## Wait penalties are worked out per hole and scaled to this many holes, so an
+## 18-hole round isn't punished six times as hard as a 3-hole one. GUESS
+const WAIT_REF_HOLES := 3.0
 
 const VALUE_RATIO := 0.6
 const PRICEY_RATIO := 0.85
@@ -178,7 +183,8 @@ func set_staff(id: String, count: int) -> void:
 
 ## How much faster golfers get round with the marshals on duty (1 = no marshals).
 func pace_speed() -> float:
-	return minf(MARSHAL_MAX, 1.0 + MARSHAL_SPEEDUP * int(staff.get("marshal", 0)))
+	var m := int(staff.get("marshal", 0))
+	return 1.0 + MARSHAL_MAX_BOOST * (1.0 - pow(1.0 - MARSHAL_TAPER, m))
 
 
 ## End of day: play wears each played hole, the weather takes a little, grass
@@ -195,7 +201,7 @@ func update_condition(course, rounds: Dictionary) -> void:
 	while budget > 0.0:
 		var worst := -1
 		for i in course.holes.size():
-			if course.holes[i].condition < 100.0 and (worst == -1 or course.holes[i].condition < course.holes[worst].condition):
+			if course.hole_ready(i) and course.holes[i].condition < 100.0 and (worst == -1 or course.holes[i].condition < course.holes[worst].condition):
 				worst = i
 		if worst == -1:
 			break
@@ -223,7 +229,7 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 		"turned_away_by_type": {}, "by_type": {}, "avg_satisfaction": 0.0,
 		"income": 0, "upkeep": upkeep, "profit": 0, "money": money,
 		"reputation": reputation, "feed": [], "hole_stats": [], "golfers": [],
-		"fees": 0, "shop_income": 0, "avg_wait": 0.0, "wages": daily_wages(),
+		"fees": 0, "shop_income": 0, "avg_wait": 0.0, "avg_wait_per_hole": 0.0, "wages": daily_wages(),
 	}
 	for id in GolferTypes.ids():
 		report.by_type[id] = 0
@@ -290,6 +296,7 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 	for a in timeline.actors:
 		total_wait += a.total_wait
 	report.avg_wait = total_wait / maxf(1.0, players.size())
+	report.avg_wait_per_hole = report.avg_wait / n_holes
 	if keep_shots:
 		DayTimeline.add_staff(timeline, course, staff)
 		report.timeline = timeline
@@ -349,7 +356,7 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 			wait_term += maxf(0.0, secs - WAIT_FREE) * WAIT_PENALTY_PER_SEC * temper
 			if secs >= WAIT_REMARK_SECS:
 				_add(feed, "Hole %d: %s" % [hole_i + 1, wait_remark(g.temperament, rng)])
-		wait_term = minf(wait_term, WAIT_PENALTY_MAX)
+		wait_term = minf(wait_term * WAIT_REF_HOLES / n_holes, WAIT_PENALTY_MAX)
 		var sat := clampf(START_SATISFACTION + pts_sum / n_holes * HOLE_POINTS_SCALE + price_term
 			+ facilities.happiness - wait_term, 0.0, 100.0)
 		for note in facilities.notes:
