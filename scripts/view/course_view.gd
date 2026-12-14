@@ -18,6 +18,10 @@ const ATLAS = preload("res://assets/tiles/ground_atlas.png")
 const WATER_ANIM = preload("res://assets/tiles/water_anim.png")
 const WATER_ROW := 4
 const WATER_FPS := 4.0
+## Greens of holes below this condition show wear, up to WEAR_MAX_ALPHA at 0%.
+const WEAR_SHOWS_BELOW := 85.0
+const WEAR_MAX_ALPHA := 0.55
+const WEAR_COLOR := Color(0.55, 0.42, 0.18)
 ## Overlay layers in drawing order: atlas row, and which terrains switch the corner on.
 ## Woods (the floor under trees) go first. The fairway layer also runs under
 ## greens, so greens get a fairway apron. Water is drawn from WATER_ANIM.
@@ -186,4 +190,28 @@ func _draw() -> void:
 						Rect2(mask * TILE_W, water_frame * TILE_H, TILE_W, TILE_H))
 				else:
 					draw_texture_rect_region(ATLAS, dest, Rect2(mask * TILE_W, row * TILE_H, TILE_W, TILE_H))
+
+	_draw_wear()
+
+
+## Worn greens get a faint brown wash, stronger the lower the hole's condition.
+func _draw_wear() -> void:
+	for h in course.holes:
+		var cond: float = h.get("condition", 100.0)
+		if cond >= WEAR_SHOWS_BELOW or course.get_cell(h.cup) != T.GREEN:
+			continue
+		var col := WEAR_COLOR
+		col.a = (1.0 - cond / WEAR_SHOWS_BELOW) * WEAR_MAX_ALPHA
+		var seen := {h.cup: true}
+		var todo: Array = [h.cup]
+		while not todo.is_empty() and seen.size() < 400:
+			var c: Vector2i = todo.pop_back()
+			var p := Vector2(c)
+			draw_colored_polygon(PackedVector2Array([tile_to_screen(p), tile_to_screen(p + Vector2(1, 0)),
+				tile_to_screen(p + Vector2(1, 1)), tile_to_screen(p + Vector2(0, 1))]), col)
+			for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var n: Vector2i = c + d
+				if not seen.has(n) and course.get_cell(n) == T.GREEN:
+					seen[n] = true
+					todo.append(n)
 

@@ -116,6 +116,7 @@ func _ready() -> void:
 	_log("[b]Welcome![/b] Paint terrain, place tees and cups, then press [b]Play round[/b].")
 	_log("Q and E rotate the view.")
 	_log("Set a green fee and press [b]Open for a day[/b] to let the public play. Building costs money unless Sandbox is on.")
+	_log("Play wears the greens: keep enough greenskeepers. [b]Goals[/b] (top bar) suggests what to aim for.")
 	_update_money()
 
 
@@ -829,6 +830,7 @@ func _on_run_week() -> void:
 		_check_goals(r)
 	_update_money()
 	_refresh_panels()
+	view.queue_redraw() # condition changed: show wear
 	var profit := 0
 	for r in reports:
 		profit += r.profit
@@ -889,6 +891,7 @@ func _on_day_replay_done() -> void:
 	day_controls.visible = false
 	_update_money()
 	_refresh_panels()
+	view.queue_redraw() # condition changed: show wear
 	report.goals = _check_goals(report)
 	_log("Day %d over: profit %s$%d, reputation %.1f stars." % [
 		report.day, "+" if report.profit >= 0 else "-", absi(report.profit), report.reputation])
