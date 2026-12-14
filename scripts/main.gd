@@ -1,16 +1,24 @@
-## Main scene: builds the UI, handles painting and camera, and plays holes.
+## Main scene: builds the UI, handles painting, camera and rotation, and plays holes.
 extends Node2D
 
-const T = preload("res://scripts/terrain.gd")
-const CourseScript = preload("res://scripts/course.gd")
-const OverlayScript = preload("res://scripts/overlay.gd")
-const GolferSim = preload("res://scripts/golfer_sim.gd")
+const T = preload("res://scripts/sim/terrain.gd")
+const CourseData = preload("res://scripts/sim/course_data.gd")
+const GolferSim = preload("res://scripts/sim/golfer_sim.gd")
+const Thoughts = preload("res://scripts/sim/thoughts.gd")
+const CourseView = preload("res://scripts/view/course_view.gd")
+const OverlayScript = preload("res://scripts/view/overlay.gd")
+const Scorecard = preload("res://scripts/ui/scorecard.gd")
 
 const TOOL_TEE := 6
 const TOOL_CUP := 7
 const PAN_SPEED := 700.0
+const SAVE_PATH := "user://course.json"
+const SIM_COUNT := 50
+## Screen area the side panel, toolbar and scorecard leave free for the course.
+const VIEW_FREE := Rect2(0, 40, 1125, 605)
 
-var course: Node2D
+var course = CourseData.new()
+var view: Node2D
 var overlay: Node2D
 var camera: Camera2D
 var rng := RandomNumberGenerator.new()
@@ -23,29 +31,37 @@ var panning := false
 var busy := false
 var skill := 0.5
 
+## Last animated golfer's score per hole, and average from the last batch (null = none).
+var last_scores: Array = []
+var averages: Array = []
+
 var tool_buttons: Array = []
 var status_label: Label
+var hole_label: Label
 var log_label: RichTextLabel
 var skill_label: Label
+var scorecard: PanelContainer
 
 
 func _ready() -> void:
 	rng.randomize()
-	RenderingServer.set_default_clear_color(Color("1b2a1d"))
-	course = CourseScript.new()
-	add_child(course)
+	RenderingServer.set_default_clear_color(Color("101a14"))
+	view = CourseView.new()
+	add_child(view)
+	view.set_course(course)
 	overlay = OverlayScript.new()
-	overlay.course = course
+	overlay.view = view
 	add_child(overlay)
 	camera = Camera2D.new()
-	camera.zoom = Vector2(0.88, 0.88)
-	camera.position = course.map_center_screen() + Vector2(150, -20)
+	camera.zoom = Vector2(1.6, 1.6)
 	add_child(camera)
 	camera.make_current()
-	course.build_sample_hole()
+	course.changed.connect(_on_course_changed)
 	_build_ui()
-	_update_status()
-	_log("[b]Welcome![/b] Paint terrain, place a tee and a cup, then press [b]Play hole[/b].")
+	course.build_sample_course()
+	_focus_hole(0, false)
+	_log("[b]Welcome![/b] Paint terrain, place tees and cups, then press [b]Play round[/b].")
+	_log("Q and E rotate the view.")
 
 
 # --- UI ----------------------------------------------------------------------
@@ -55,7 +71,6 @@ func _build_ui() -> void:
 	add_child(layer)
 
 	var top := PanelContainer.new()
-	top.position = Vector2(0, 0)
 	top.custom_minimum_size = Vector2(1400, 0)
 	layer.add_child(top)
 	var bar := HBoxContainer.new()
@@ -86,24 +101,48 @@ func _build_ui() -> void:
 		brush_opt.add_item("Brush %d" % s)
 	brush_opt.item_selected.connect(func(idx: int) -> void: brush = idx + 1)
 	bar.add_child(brush_opt)
-	_add_button(bar, "Sample hole", _on_sample)
-	_add_button(bar, "Clear", _on_clear)
 	bar.add_child(VSeparator.new())
-	_add_button(bar, "Play hole", _on_play)
-	_add_button(bar, "Sim 50 golfers", _on_sim_many)
+	_add_button(bar, "Rotate left (Q)", _rotate.bind(-1))
+	_add_button(bar, "Rotate right (E)", _rotate.bind(1))
 
+	# Side panel.
 	var side_bg := PanelContainer.new()
-	side_bg.position = Vector2(1140, 44)
-	side_bg.custom_minimum_size = Vector2(256, 750)
+	side_bg.position = Vector2(1130, 44)
+	side_bg.custom_minimum_size = Vector2(266, 600)
+	side_bg.add_theme_stylebox_override("panel", _panel_style())
 	layer.add_child(side_bg)
 	var side := VBoxContainer.new()
 	side.add_theme_constant_override("separation", 6)
 	side_bg.add_child(side)
 
+	var hole_row := HBoxContainer.new()
+	side.add_child(hole_row)
+	_add_button(hole_row, "<", _change_hole.bind(-1))
+	hole_label = Label.new()
+	hole_label.custom_minimum_size = Vector2(110, 0)
+	hole_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hole_row.add_child(hole_label)
+	_add_button(hole_row, ">", _change_hole.bind(1))
+	_add_button(hole_row, "+", _on_add_hole)
+	_add_button(hole_row, "-", _on_remove_hole)
+
 	status_label = Label.new()
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status_label.custom_minimum_size = Vector2(240, 0)
+	status_label.custom_minimum_size = Vector2(250, 0)
 	side.add_child(status_label)
+
+	var course_row := HBoxContainer.new()
+	side.add_child(course_row)
+	_add_button(course_row, "Sample", _on_sample)
+	_add_button(course_row, "Clear", _on_clear)
+	_add_button(course_row, "Save", _on_save)
+	_add_button(course_row, "Load", _on_load)
+
+	var play_row := HBoxContainer.new()
+	side.add_child(play_row)
+	_add_button(play_row, "Play hole", _on_play_hole)
+	_add_button(play_row, "Play round", _on_play_round)
+	_add_button(play_row, "Sim %d" % SIM_COUNT, _on_sim_many)
 
 	skill_label = Label.new()
 	side.add_child(skill_label)
@@ -122,15 +161,28 @@ func _build_ui() -> void:
 	log_label = RichTextLabel.new()
 	log_label.bbcode_enabled = true
 	log_label.scroll_following = true
-	log_label.custom_minimum_size = Vector2(240, 480)
+	log_label.custom_minimum_size = Vector2(250, 330)
 	log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	side.add_child(log_label)
 
 	var help := Label.new()
-	help.text = "Left drag: paint / place\nRight drag: erase to rough\nMiddle drag or WASD: pan\nWheel: zoom   Space: play"
-	help.add_theme_font_size_override("font_size", 12)
+	help.text = "Left drag: paint / place   Right drag: erase\nMiddle drag or WASD: pan   Wheel: zoom\nQ / E: rotate   Space: play hole"
+	help.add_theme_font_size_override("font_size", 11)
 	help.modulate = Color(1, 1, 1, 0.7)
 	side.add_child(help)
+
+	scorecard = Scorecard.new()
+	scorecard.position = Vector2(4, 652)
+	scorecard.add_theme_stylebox_override("panel", _panel_style())
+	layer.add_child(scorecard)
+
+
+func _panel_style() -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.09, 0.12, 0.1, 0.94)
+	sb.set_corner_radius_all(4)
+	sb.set_content_margin_all(6)
+	return sb
 
 
 func _swatch(c: Color) -> Texture2D:
@@ -163,18 +215,102 @@ func _select_tool(i: int) -> void:
 	tool_buttons[i].button_pressed = true
 
 
-func _update_status() -> void:
-	if not course.has_hole():
-		status_label.text = "Place a tee (7) and a cup (8) to make a hole."
+func _on_course_changed() -> void:
+	# Any edit makes old scores stale.
+	last_scores.resize(course.hole_count())
+	last_scores.fill(null)
+	averages.resize(course.hole_count())
+	averages.fill(null)
+	_refresh_panels()
+
+
+func _refresh_panels() -> void:
+	if hole_label == null:
 		return
-	var text := "Hole: %d yards, par %d" % [course.hole_yards(), course.par()]
-	if course.get_cell(course.cup) != T.GREEN:
-		text += "\nThe cup must sit on a green."
-	status_label.text = text
+	var i: int = course.current
+	hole_label.text = "Hole %d of %d" % [i + 1, course.hole_count()]
+	var problem: String = course.hole_problem(i)
+	if not course.hole_ready(i):
+		status_label.text = "Place a tee (7) and a cup (8) for this hole."
+	else:
+		status_label.text = "%d yards, par %d" % [course.hole_yards_of(i), course.par_of(i)]
+		if problem != "":
+			status_label.text += "\nThe " + problem + "."
+	var yards: Array = []
+	var pars: Array = []
+	for h in course.hole_count():
+		yards.append(course.hole_yards_of(h) if course.hole_ready(h) else 0)
+		pars.append(course.par_of(h) if course.hole_ready(h) else 0)
+	scorecard.refresh(yards, pars, last_scores, averages, i)
+	view.queue_redraw()
 
 
 func _log(text: String) -> void:
 	log_label.append_text(text + "\n")
+
+
+# --- Camera and rotation -----------------------------------------------------
+
+func _rotate(dir: int) -> void:
+	# Keep the tile at the centre of the screen in the centre after turning.
+	var center_tile: Vector2 = view.screen_to_tile(camera.position)
+	view.rotation_steps += dir
+	camera.position = view.tile_to_screen(center_tile)
+	overlay.queue_redraw()
+
+
+## Centre the camera between the tee and cup of hole i.
+func _focus_hole(i: int, smooth: bool = true) -> void:
+	var target: Vector2
+	var zoom := 1.0
+	if course.hole_ready(i):
+		var h: Dictionary = course.holes[i]
+		var a: Vector2 = view.tile_to_screen(course.cell_center(h.tee))
+		var b: Vector2 = view.tile_to_screen(course.cell_center(h.cup))
+		target = (a + b) * 0.5
+		# Fit the hole, with a margin, into the part of the screen the panels leave free.
+		var extent := (a - b).abs() + Vector2(160, 140)
+		zoom = clampf(minf(VIEW_FREE.size.x / extent.x, VIEW_FREE.size.y / extent.y), 0.7, 2.5)
+	else:
+		target = view.map_center_screen()
+	# Offset so the hole sits in the middle of the free area, not under the side panel.
+	var screen_mid := get_viewport_rect().size * 0.5
+	target -= (VIEW_FREE.get_center() - screen_mid) / zoom
+	if smooth:
+		var tw := create_tween().set_parallel()
+		tw.tween_property(camera, "position", target, 0.6).set_trans(Tween.TRANS_SINE)
+		tw.tween_property(camera, "zoom", Vector2(zoom, zoom), 0.6).set_trans(Tween.TRANS_SINE)
+		await tw.finished
+	else:
+		camera.position = target
+		camera.zoom = Vector2(zoom, zoom)
+
+
+func _change_hole(dir: int) -> void:
+	if busy:
+		return
+	course.current = posmod(course.current + dir, course.hole_count())
+	overlay.clear()
+	_refresh_panels()
+	_focus_hole(course.current)
+
+
+func _on_add_hole() -> void:
+	if busy:
+		return
+	if course.hole_count() >= CourseData.MAX_HOLES:
+		_log("[color=orange]A course can have at most %d holes.[/color]" % CourseData.MAX_HOLES)
+		return
+	course.add_hole()
+	_select_tool(TOOL_TEE)
+	_log("Hole %d added. Place its tee, then its cup on a green." % (course.current + 1))
+
+
+func _on_remove_hole() -> void:
+	if busy:
+		return
+	course.remove_current_hole()
+	overlay.clear()
 
 
 # --- Input -------------------------------------------------------------------
@@ -199,7 +335,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if k >= KEY_1 and k <= KEY_8:
 			_select_tool(k - KEY_1)
 		elif k == KEY_SPACE:
-			_on_play()
+			_on_play_hole()
+		elif k == KEY_Q:
+			_rotate(-1)
+		elif k == KEY_E:
+			_rotate(1)
 		return
 
 	if event is InputEventMouseButton:
@@ -207,10 +347,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		match mb.button_index:
 			MOUSE_BUTTON_WHEEL_UP:
 				if mb.pressed:
-					camera.zoom = (camera.zoom * 1.1).clamp(Vector2(0.4, 0.4), Vector2(3, 3))
+					camera.zoom = (camera.zoom * 1.1).clamp(Vector2(0.5, 0.5), Vector2(4, 4))
 			MOUSE_BUTTON_WHEEL_DOWN:
 				if mb.pressed:
-					camera.zoom = (camera.zoom / 1.1).clamp(Vector2(0.4, 0.4), Vector2(3, 3))
+					camera.zoom = (camera.zoom / 1.1).clamp(Vector2(0.5, 0.5), Vector2(4, 4))
 			MOUSE_BUTTON_MIDDLE:
 				panning = mb.pressed
 			MOUSE_BUTTON_LEFT:
@@ -234,7 +374,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _apply_at_mouse() -> void:
 	if busy:
 		return
-	var cell: Vector2i = course.screen_to_cell(course.get_local_mouse_position())
+	var cell: Vector2i = view.screen_to_cell(view.get_local_mouse_position())
 	if not course.in_bounds(cell):
 		return
 	if erasing:
@@ -243,14 +383,11 @@ func _apply_at_mouse() -> void:
 		course.paint(cell, current_tool, brush - 1)
 	elif current_tool == TOOL_TEE:
 		course.tee = cell
-		course.queue_redraw()
 		painting = false
 	else:
 		course.cup = cell
-		course.queue_redraw()
 		painting = false
 	overlay.clear()
-	_update_status()
 
 
 # --- Actions -----------------------------------------------------------------
@@ -258,9 +395,9 @@ func _apply_at_mouse() -> void:
 func _on_sample() -> void:
 	if busy:
 		return
-	course.build_sample_hole()
+	course.build_sample_course()
 	overlay.clear()
-	_update_status()
+	_focus_hole(0)
 
 
 func _on_clear() -> void:
@@ -268,38 +405,90 @@ func _on_clear() -> void:
 		return
 	course.clear()
 	overlay.clear()
-	_update_status()
 
 
-func _hole_ready() -> bool:
-	if not course.has_hole():
-		_log("[color=orange]Place a tee and a cup first.[/color]")
-		return false
-	if course.get_cell(course.cup) != T.GREEN:
-		_log("[color=orange]The cup must sit on a green.[/color]")
+func _on_save() -> void:
+	var err: String = course.save_to(SAVE_PATH)
+	if err == "":
+		_log("Course saved.")
+	else:
+		_log("[color=orange]Could not save: %s[/color]" % err)
+
+
+func _on_load() -> void:
+	if busy:
+		return
+	var err: String = course.load_from(SAVE_PATH)
+	if err == "":
+		overlay.clear()
+		_log("Course loaded (%d holes)." % course.hole_count())
+		_focus_hole(0)
+	else:
+		_log("[color=orange]Could not load: %s[/color]" % err)
+
+
+func _check_hole(i: int) -> bool:
+	var problem: String = course.hole_problem(i)
+	if problem != "":
+		_log("[color=orange]Hole %d %s.[/color]" % [i + 1, problem])
 		return false
 	return true
 
 
-func _on_play() -> void:
-	if busy or not _hole_ready():
+func _on_play_hole() -> void:
+	if busy or not _check_hole(course.current):
 		return
 	busy = true
+	await _play_animated(course.current)
+	busy = false
+
+
+func _on_play_round() -> void:
+	if busy:
+		return
+	var playable: Array = []
+	for i in course.hole_count():
+		if _check_hole(i):
+			playable.append(i)
+	if playable.is_empty():
+		return
+	busy = true
+	_log("\n[b]A golfer starts a round[/b] (skill %d%%)" % roundi(skill * 100.0))
+	for i in playable:
+		course.current = i
+		_refresh_panels()
+		overlay.clear()
+		await _focus_hole(i)
+		await _play_animated(i)
+		await get_tree().create_timer(1.2).timeout
+	var total := 0
+	var par := 0
+	for i in playable:
+		total += last_scores[i]
+		par += course.par_of(i)
+	_log("[b]Round over: %d on a par %d (%+d)[/b]" % [total, par, total - par])
+	busy = false
+
+
+## One golfer plays hole i with animation, then shares a thought.
+func _play_animated(i: int) -> void:
 	overlay.clear()
 	var sim = GolferSim.new()
 	sim.skill = skill
+	course.current = i
 	var result: Dictionary = sim.play(course, rng)
-	_log("\n[b]New golfer tees off[/b] (%d yds, par %d)" % [course.hole_yards(), result.par])
+	_log("\n[b]Hole %d[/b] (%d yds, par %d)" % [i + 1, course.hole_yards_of(i), result.par])
 	var n := 0
 	for shot in result.shots:
 		n += 1
 		await _animate_shot(shot)
 		_log(_describe(n, shot))
-	var score_text: String = GolferSim.score_name(result.strokes, result.par)
-	if not result.holed:
-		score_text = "Picked up"
-	_log("[b]Score: %d (%s)[/b]" % [result.strokes, score_text])
-	busy = false
+	last_scores[i] = result.strokes
+	_log("[b]Score: %d (%s)[/b]" % [result.strokes, Thoughts.scorecard_word(result)])
+	var thought: String = Thoughts.hole_thought(result, rng)
+	overlay.think(thought)
+	_log("[i]\"%s\"[/i]" % thought)
+	_refresh_panels()
 
 
 func _describe(n: int, shot: Dictionary) -> String:
@@ -315,7 +504,7 @@ func _animate_shot(shot: Dictionary) -> void:
 	var from: Vector2 = shot.from
 	var land: Vector2 = shot.land
 	var rest: Vector2 = shot.rest
-	overlay.set_golfer(from)
+	overlay.set_golfer(from, land - from)
 	overlay.set_ball(from, 0.0)
 	await get_tree().create_timer(0.25).timeout
 
@@ -345,26 +534,29 @@ func _animate_shot(shot: Dictionary) -> void:
 
 
 func _on_sim_many() -> void:
-	if busy or not _hole_ready():
+	if busy:
 		return
-	var count := 50
-	var total := 0
-	var best := 999
-	var worst := 0
-	var tally := {}
-	var par: int = course.par()
-	for i in count:
-		var sim = GolferSim.new()
-		sim.skill = skill
-		var r: Dictionary = sim.play(course, rng)
-		total += r.strokes
-		best = mini(best, r.strokes)
-		worst = maxi(worst, r.strokes)
-		var key: String = GolferSim.score_name(r.strokes, par) if r.holed else "Picked up"
-		tally[key] = tally.get(key, 0) + 1
-	_log("\n[b]%d golfers at skill %d%%[/b]" % [count, roundi(skill * 100.0)])
-	_log("Average %.2f on a par %d (best %d, worst %d)" % [float(total) / count, par, best, worst])
-	var parts: Array = []
-	for k in tally:
-		parts.append("%s %d" % [k, tally[k]])
-	_log(", ".join(parts))
+	var played := 0
+	_log("\n[b]%d golfers at skill %d%%[/b]" % [SIM_COUNT, roundi(skill * 100.0)])
+	var keep: int = course.current
+	for i in course.hole_count():
+		if not _check_hole(i):
+			continue
+		course.current = i
+		var total := 0
+		var tally := {}
+		for g in SIM_COUNT:
+			var sim = GolferSim.new()
+			sim.skill = skill
+			var r: Dictionary = sim.play(course, rng)
+			total += r.strokes
+			var key: String = Thoughts.scorecard_word(r)
+			tally[key] = tally.get(key, 0) + 1
+		averages[i] = float(total) / SIM_COUNT
+		played += 1
+		var parts: Array = []
+		for k in tally:
+			parts.append("%s %d" % [k, tally[k]])
+		_log("Hole %d: average %.2f on a par %d. %s" % [i + 1, averages[i], course.par_of(i), ", ".join(parts)])
+	course.current = keep
+	_refresh_panels()

@@ -1,0 +1,269 @@
+## The course: a grid of terrain tiles plus a list of holes (tee and cup each).
+## Pure data and rules, no drawing. Positions used by the simulation are in tile
+## units (floats); (0.5, 0.5) is the center of the top-left tile.
+extends RefCounted
+
+const T = preload("res://scripts/sim/terrain.gd")
+
+const W := 64
+const H := 44
+const YARDS_PER_TILE := 10.0 # GUESS: one tile is 10 yards
+const MAX_HOLES := 18
+const SAVE_VERSION := 1
+
+## Emitted whenever terrain or holes change, so views can redraw.
+signal changed
+
+var tiles := PackedByteArray()
+## Each hole is {"tee": Vector2i, "cup": Vector2i}; (-1, -1) means not placed yet.
+var holes: Array = []
+## The hole the editor and the single-hole play button work on.
+var current := 0
+
+## Tee and cup of the current hole. The golfer simulation reads these.
+var tee: Vector2i:
+	get:
+		return _hole().tee
+	set(v):
+		_hole().tee = v
+		changed.emit()
+var cup: Vector2i:
+	get:
+		return _hole().cup
+	set(v):
+		_hole().cup = v
+		changed.emit()
+
+
+func _init() -> void:
+	clear()
+
+
+func _hole() -> Dictionary:
+	if holes.is_empty():
+		holes.append(_empty_hole())
+	current = clampi(current, 0, holes.size() - 1)
+	return holes[current]
+
+
+static func _empty_hole() -> Dictionary:
+	return {"tee": Vector2i(-1, -1), "cup": Vector2i(-1, -1)}
+
+
+# --- Tiles -------------------------------------------------------------------
+
+func in_bounds(c: Vector2i) -> bool:
+	return c.x >= 0 and c.y >= 0 and c.x < W and c.y < H
+
+
+func point_in_bounds(p: Vector2) -> bool:
+	return p.x >= 0.0 and p.y >= 0.0 and p.x < W and p.y < H
+
+
+func get_cell(c: Vector2i) -> int:
+	if not in_bounds(c):
+		return -1
+	return tiles[c.y * W + c.x]
+
+
+## Terrain under a point in tile units, or -1 when off the map.
+func get_at(p: Vector2) -> int:
+	return get_cell(Vector2i(floori(p.x), floori(p.y)))
+
+
+func set_cell(c: Vector2i, t: int) -> void:
+	if in_bounds(c):
+		tiles[c.y * W + c.x] = t
+
+
+func cell_center(c: Vector2i) -> Vector2:
+	return Vector2(c.x + 0.5, c.y + 0.5)
+
+
+func paint(center: Vector2i, t: int, radius: int) -> void:
+	for dy in range(-radius, radius + 1):
+		for dx in range(-radius, radius + 1):
+			if dx * dx + dy * dy <= radius * radius + radius:
+				set_cell(center + Vector2i(dx, dy), t)
+	changed.emit()
+
+
+func clear() -> void:
+	tiles.resize(W * H)
+	tiles.fill(T.ROUGH)
+	holes = [_empty_hole()]
+	current = 0
+	changed.emit()
+
+
+# --- Holes -------------------------------------------------------------------
+
+func hole_count() -> int:
+	return holes.size()
+
+
+func add_hole() -> int:
+	if holes.size() >= MAX_HOLES:
+		return current
+	holes.append(_empty_hole())
+	current = holes.size() - 1
+	changed.emit()
+	return current
+
+
+func remove_current_hole() -> void:
+	if holes.size() <= 1:
+		holes = [_empty_hole()]
+	else:
+		holes.remove_at(current)
+	current = clampi(current, 0, holes.size() - 1)
+	changed.emit()
+
+
+func hole_ready(i: int) -> bool:
+	var h: Dictionary = holes[i]
+	return in_bounds(h.tee) and in_bounds(h.cup)
+
+
+func has_hole() -> bool:
+	return hole_ready(current)
+
+
+## Why hole i can't be played, or "" if it can.
+func hole_problem(i: int) -> String:
+	if not hole_ready(i):
+		return "needs a tee and a cup"
+	if get_cell(holes[i].cup) != T.GREEN:
+		return "cup must sit on a green"
+	return ""
+
+
+func hole_yards_of(i: int) -> int:
+	var h: Dictionary = holes[i]
+	return roundi(cell_center(h.tee).distance_to(cell_center(h.cup)) * YARDS_PER_TILE)
+
+
+## GUESS: par from straight-line length, roughly like real course guidelines.
+func par_of(i: int) -> int:
+	var y := hole_yards_of(i)
+	if y <= 250:
+		return 3
+	if y <= 470:
+		return 4
+	return 5
+
+
+func hole_yards() -> int:
+	return hole_yards_of(current)
+
+
+func par() -> int:
+	return par_of(current)
+
+
+# --- Save and load -----------------------------------------------------------
+
+func to_dict() -> Dictionary:
+	var hs: Array = []
+	for h in holes:
+		hs.append([h.tee.x, h.tee.y, h.cup.x, h.cup.y])
+	return {
+		"version": SAVE_VERSION, "w": W, "h": H,
+		"tiles": Marshalls.raw_to_base64(tiles), "holes": hs,
+	}
+
+
+## Returns "" on success, or an error message.
+func from_dict(d: Dictionary) -> String:
+	if int(d.get("version", 0)) != SAVE_VERSION:
+		return "unknown save version"
+	if int(d.get("w", 0)) != W or int(d.get("h", 0)) != H:
+		return "saved map is a different size"
+	var raw: PackedByteArray = Marshalls.base64_to_raw(str(d.get("tiles", "")))
+	if raw.size() != W * H:
+		return "tile data is damaged"
+	tiles = raw
+	holes = []
+	for a in d.get("holes", []):
+		holes.append({"tee": Vector2i(int(a[0]), int(a[1])), "cup": Vector2i(int(a[2]), int(a[3]))})
+	if holes.is_empty():
+		holes.append(_empty_hole())
+	current = 0
+	changed.emit()
+	return ""
+
+
+func save_to(path: String) -> String:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return error_string(FileAccess.get_open_error())
+	f.store_string(JSON.stringify(to_dict(), "\t"))
+	return ""
+
+
+func load_from(path: String) -> String:
+	if not FileAccess.file_exists(path):
+		return "no saved course yet"
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return "save file is not valid JSON"
+	return from_dict(parsed)
+
+
+# --- Sample course -----------------------------------------------------------
+
+func _paint_capsule(a: Vector2, b: Vector2, r: float, t: int) -> void:
+	for y in H:
+		for x in W:
+			var p := Vector2(x + 0.5, y + 0.5)
+			var q := Geometry2D.get_closest_point_to_segment(p, a, b)
+			if p.distance_to(q) <= r:
+				set_cell(Vector2i(x, y), t)
+
+
+func _paint_disc(c: Vector2, r: float, t: int) -> void:
+	_paint_capsule(c, c, r, t)
+
+
+func _paint_path(path: Array, r: float, t: int) -> void:
+	for i in path.size() - 1:
+		_paint_capsule(path[i], path[i + 1], r, t)
+
+
+## Three sample holes so there is something to play straight away:
+## a dogleg par 4, a par 3 over water and a long par 5.
+func build_sample_course() -> void:
+	tiles.fill(T.ROUGH)
+
+	# Hole 1: dogleg par 4 along the bottom of the map.
+	_paint_path([Vector2(6, 38), Vector2(22, 38), Vector2(32, 31), Vector2(40, 27)], 2.6, T.FAIRWAY)
+	_paint_disc(Vector2(42.5, 26.5), 3.0, T.GREEN)
+	_paint_disc(Vector2(39.5, 30.5), 1.3, T.SAND)
+	_paint_disc(Vector2(23.5, 41.5), 1.3, T.SAND)
+	_paint_capsule(Vector2(25, 33), Vector2(28, 34.5), 1.8, T.WATER)
+	_paint_capsule(Vector2(10, 33), Vector2(19, 32), 1.4, T.TREES)
+	_paint_capsule(Vector2(2, 43), Vector2(34, 43), 1.0, T.TREES)
+
+	# Hole 2: par 3 over a pond.
+	_paint_disc(Vector2(52.5, 14.5), 2.8, T.GREEN)
+	_paint_disc(Vector2(55.5, 17.5), 1.2, T.SAND)
+	_paint_capsule(Vector2(49, 21), Vector2(53, 22), 2.4, T.WATER)
+	_paint_disc(Vector2(48.5, 31.5), 1.5, T.FAIRWAY)
+	_paint_capsule(Vector2(56, 24), Vector2(60, 34), 1.3, T.TREES)
+
+	# Hole 3: long par 5 back along the top.
+	_paint_path([Vector2(57, 8), Vector2(42, 11), Vector2(26, 6), Vector2(12, 8)], 2.4, T.FAIRWAY)
+	_paint_disc(Vector2(9.5, 8.5), 3.0, T.GREEN)
+	_paint_disc(Vector2(13.5, 4.5), 1.3, T.SAND)
+	_paint_disc(Vector2(30.5, 10.5), 1.4, T.SAND)
+	_paint_capsule(Vector2(18, 14), Vector2(40, 17), 1.6, T.TREES)
+	_paint_capsule(Vector2(30, 1), Vector2(46, 2), 1.2, T.TREES)
+	_paint_disc(Vector2(4, 20), 2.5, T.WATER)
+
+	holes = [
+		{"tee": Vector2i(5, 38), "cup": Vector2i(42, 26)},
+		{"tee": Vector2i(48, 31), "cup": Vector2i(52, 14)},
+		{"tee": Vector2i(58, 8), "cup": Vector2i(9, 8)},
+	]
+	current = 0
+	changed.emit()

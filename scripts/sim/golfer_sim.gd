@@ -3,7 +3,7 @@
 ## All tuning numbers here are first-pass GUESSES.
 extends RefCounted
 
-const T = preload("res://scripts/terrain.gd")
+const T = preload("res://scripts/sim/terrain.gd")
 
 const MAX_STROKES := 10 # golfer picks up after this many
 const TEE_CARRY := 25.0 # tiles (250 yds) with a driver
