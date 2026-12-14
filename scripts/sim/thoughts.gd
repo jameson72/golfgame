@@ -63,3 +63,45 @@ static func scorecard_word(result: Dictionary) -> String:
 	if not result.holed:
 		return "Picked up"
 	return GolferSim.score_name(result.strokes, result.par)
+
+
+## What a batch of golfers made of one hole: the share who hit each kind of
+## trouble, and their most common comments. results: Array of play() results.
+static func hole_report(results: Array, rng: RandomNumberGenerator) -> Dictionary:
+	var n := results.size()
+	var counts := {"water": 0, "oob": 0, "sand": 0, "trees": 0, "three_putt": 0}
+	var comments := {}
+	for r in results:
+		var f := summarize(r)
+		if f.water > 0:
+			counts.water += 1
+		if f.oob > 0:
+			counts.oob += 1
+		if f.sand > 0:
+			counts.sand += 1
+		if f.trees > 0:
+			counts.trees += 1
+		if f.putts >= 3:
+			counts.three_putt += 1
+		var line := hole_thought(r, rng)
+		comments[line] = comments.get(line, 0) + 1
+	var share := {}
+	for k in counts:
+		share[k] = float(counts[k]) / maxf(1.0, n)
+	var top: Array = comments.keys()
+	top.sort_custom(func(a, b): return comments[a] > comments[b])
+	return {"share": share, "top_comments": top.slice(0, 2), "comment_counts": comments}
+
+
+## One readable line from hole_report's shares, listing the trouble that at
+## least 10% of golfers ran into.
+static func trouble_line(share: Dictionary) -> String:
+	var names := {"water": "found water", "oob": "went out of bounds", "sand": "found sand",
+		"trees": "hit into trees", "three_putt": "three-putted"}
+	var parts: Array = []
+	for k in ["water", "oob", "trees", "sand", "three_putt"]:
+		if share[k] >= 0.1:
+			parts.append("%d%% %s" % [roundi(share[k] * 100.0), names[k]])
+	if parts.is_empty():
+		return "Little trouble."
+	return ", ".join(parts).capitalize().left(1) + ", ".join(parts).substr(1) + "."

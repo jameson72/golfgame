@@ -637,10 +637,12 @@ func _on_sim_many() -> void:
 		course.current = i
 		var total := 0
 		var tally := {}
+		var results: Array = []
 		for g in SIM_COUNT:
 			var sim = GolferSim.new()
 			sim.skill = skill
 			var r: Dictionary = sim.play(course, rng)
+			results.append(r)
 			total += r.strokes
 			var key: String = Thoughts.scorecard_word(r)
 			tally[key] = tally.get(key, 0) + 1
@@ -649,6 +651,12 @@ func _on_sim_many() -> void:
 		var parts: Array = []
 		for k in tally:
 			parts.append("%s %d" % [k, tally[k]])
-		_log("Hole %d: average %.2f on a par %d. %s" % [i + 1, averages[i], course.par_of(i), ", ".join(parts)])
+		_log("[b]Hole %d[/b]: average %.2f on a par %d. %s" % [i + 1, averages[i], course.par_of(i), ", ".join(parts)])
+		var report: Dictionary = Thoughts.hole_report(results, rng)
+		_log("  " + Thoughts.trouble_line(report.share))
+		var quotes: Array = []
+		for q in report.top_comments:
+			quotes.append("\"%s\"" % q)
+		_log("  [i]Heard most: %s[/i]" % ", ".join(quotes))
 	course.current = keep
 	_refresh_panels()

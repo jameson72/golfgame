@@ -11,7 +11,7 @@ const TEE_CARRY := 26.0 # tiles (260 yds) with a driver, for an expert
 const MISHIT_BEGINNER := 0.18
 const MISHIT_EXPERT := 0.01
 ## Putt make chance multiplier, beginner to expert. GUESS
-const PUTT_SKILL_MIN := 0.6
+const PUTT_SKILL_MIN := 0.7
 const PUTT_SKILL_MAX := 1.05
 const FAIRWAY_CARRY := 21.0 # tiles (210 yds) longest club off the deck, for an expert
 
@@ -66,7 +66,7 @@ func _putt(course, pos: Vector2, cup: Vector2, lie: int, rng: RandomNumberGenera
 		shot.holed = true
 		shot.outcome = "Holed"
 		return shot
-	var miss_ft := maxf(0.8, d_ft * rng.randf_range(0.04, 0.2) * lerpf(1.4, 0.8, skill))
+	var miss_ft := maxf(0.8, d_ft * rng.randf_range(0.03, 0.12) * lerpf(1.4, 0.8, skill)) # GUESS
 	var line := (cup - pos).normalized()
 	var past := 1.0 if rng.randf() < 0.6 else -1.0
 	var rest := cup + line.rotated(rng.randf_range(-0.6, 0.6)) * past * (miss_ft / 30.0)
