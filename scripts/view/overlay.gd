@@ -105,7 +105,7 @@ func golfer_sprite() -> Dictionary:
 	var gs := _golfer_screen()
 	var face: Vector2 = view.tile_to_screen(golfer + golfer_facing) - view.tile_to_screen(golfer)
 	var f := CharacterSprites.frame(CharacterSprites.load_set("golfer_a"), gs, face, golfer_anim, golfer_frame, face_viewer)
-	f.depth = gs.y
+	f.depth = view.depth_of(golfer)
 	return f
 
 

@@ -22,6 +22,17 @@ const WATER_FPS := 4.0
 const WEAR_SHOWS_BELOW := 85.0
 const WEAR_MAX_ALPHA := 0.55
 const WEAR_COLOR := Color(0.55, 0.42, 0.18)
+## Screen pixels per step of ground height (agreed with the art guide).
+const STEP_PX := 8.0
+## Earth wall under the front edges of the map: how far below height 0 it reaches,
+## and its shade per side (art guide: SW faces -10%, SE faces -25%).
+const EARTH_WALL = preload("res://assets/tiles/earth_wall.png")
+const SKIRT_DEPTH := 2.0
+## Slope light per step of rise per tile: +22% facing the light (top-left), -32% away. GUESS
+const SHADE_TOWARD := 0.22
+const SHADE_AWAY := 0.32
+const WALL_SHADE_SW := 0.9
+const WALL_SHADE_SE := 0.75
 ## Overlay layers in drawing order: atlas row, and which terrains switch the corner on.
 ## Woods (the floor under trees) go first. The fairway layer also runs under
 ## greens, so greens get a fairway apron. Water is drawn from WATER_ANIM.
@@ -47,6 +58,12 @@ signal rotated
 
 
 var water_frame := 0
+## Ground triangles per screen diagonal (back to front), rebuilt when the course,
+## its heights or the rotation change: [{atlas: batch, water: batch}].
+var _diagonals: Array = []
+var _skirt := {}
+var _geometry_dirty := true
+var _built_rotation := -1
 var _water_clock := 0.0
 var _has_water := false
 
@@ -64,7 +81,12 @@ func _process(delta: float) -> void:
 
 func set_course(c) -> void:
 	course = c
-	course.changed.connect(queue_redraw)
+	course.changed.connect(_on_course_changed)
+	_on_course_changed()
+
+
+func _on_course_changed() -> void:
+	_geometry_dirty = true
 	queue_redraw()
 
 
@@ -109,12 +131,24 @@ static func iso_inverse(s: Vector2) -> Vector2:
 	return Vector2((a + b) * 0.5, (b - a) * 0.5)
 
 
+## Screen position of map point p, on the ground (lifted by its height).
 func tile_to_screen(p: Vector2) -> Vector2:
-	return iso(to_view(p))
+	return iso(to_view(p)) - Vector2(0, course.height_at(p) * STEP_PX)
 
 
+## Screen y used to sort sprites back to front: the flat position, so height
+## doesn't change who stands in front of whom.
+func depth_of(p: Vector2) -> float:
+	return iso(to_view(p)).y
+
+
+## Map point under screen position s, allowing for hills (a few refinement steps).
 func screen_to_tile(s: Vector2) -> Vector2:
-	return from_view(iso_inverse(s))
+	var p := from_view(iso_inverse(s))
+	for i in 6:
+		var h: float = course.height_at(p)
+		p = from_view(iso_inverse(s + Vector2(0, h * STEP_PX)))
+	return p
 
 
 func screen_to_cell(s: Vector2) -> Vector2i:
@@ -139,6 +173,9 @@ func _draw() -> void:
 	var vs := view_size()
 	var vw := int(vs.x)
 	var vh := int(vs.y)
+	_has_water = course.tiles.has(T.WATER)
+	if _geometry_dirty or _built_rotation != rotation_steps:
+		_build_geometry()
 
 	# A darker margin so the edge of the property reads as out of bounds.
 	var m := 3.0
@@ -146,14 +183,84 @@ func _draw() -> void:
 		iso(Vector2(-m, -m)), iso(Vector2(vw + m, -m)),
 		iso(Vector2(vw + m, vh + m)), iso(Vector2(-m, vh + m))]), Color("14211a"))
 
-	# Base rough, one diamond per cell.
-	var rough_src := Rect2(0, 0, TILE_W, TILE_H)
-	for b in vh:
-		for a in vw:
-			var top := iso(Vector2(a, b))
-			draw_texture_rect_region(ATLAS, Rect2(top - Vector2(TILE_W * 0.5, 0), Vector2(TILE_W, TILE_H)), rough_src)
+	# Ground, back to front one diagonal at a time so hills hide what is behind them.
+	var ci := get_canvas_item()
+	var water_shift := Vector2(0, float(water_frame) * TILE_H / WATER_ANIM.get_height())
+	for d in _diagonals:
+		if d.atlas.points.size() > 0:
+			_emit(ci, d.atlas, ATLAS, Vector2.ZERO)
+		if d.water.points.size() > 0:
+			_emit(ci, d.water, WATER_ANIM, water_shift)
+	if _skirt.points.size() > 0:
+		_emit(ci, _skirt, EARTH_WALL, Vector2.ZERO)
 
-	_has_water = course.tiles.has(T.WATER)
+	_draw_wear()
+
+
+func _emit(ci: RID, batch: Dictionary, tex: Texture2D, uv_shift: Vector2) -> void:
+	var uvs: PackedVector2Array = batch.uvs
+	if uv_shift != Vector2.ZERO:
+		uvs = uvs.duplicate()
+		for i in uvs.size():
+			uvs[i] += uv_shift
+	RenderingServer.canvas_item_add_triangle_array(ci, batch.indices, batch.points, batch.colors, uvs,
+		PackedInt32Array(), PackedFloat32Array(), tex.get_rid())
+
+
+static func _new_batch() -> Dictionary:
+	return {"points": PackedVector2Array(), "uvs": PackedVector2Array(), "colors": PackedColorArray(),
+		"indices": PackedInt32Array()}
+
+
+## Screen position of the ground at view point v (tile units), lifted by its height.
+func ground_screen(v: Vector2) -> Vector2:
+	return iso(v) - Vector2(0, course.height_at(from_view(v)) * STEP_PX)
+
+
+## Light on the ground at view point v: brighter on slopes facing the top-left
+## of the screen, darker on slopes facing away (see the art guide's Hills notes).
+func _shade(v: Vector2) -> Color:
+	# Central differences over two tiles, so stepped slopes shade smoothly.
+	var p := from_view(v)
+	var g_map := Vector2(course.height_at(p + Vector2(1, 0)) - course.height_at(p - Vector2(1, 0)),
+		course.height_at(p + Vector2(0, 1)) - course.height_at(p - Vector2(0, 1))) * 0.5
+	var g := to_view(g_map) - to_view(Vector2.ZERO) # turn the gradient with the view
+	var k := g.x + 0.3 * g.y
+	var b := 1.0 + (SHADE_TOWARD if k > 0.0 else SHADE_AWAY) * k
+	b = clampf(b, 0.65, 1.2)
+	return Color(b, b, b)
+
+
+## Adds one ground tile: the diamond src (pixels in tex) laid over the view square
+## whose top corner is v0, warped onto the ground height, as four triangles.
+func _add_tile(batch: Dictionary, v0: Vector2, src: Rect2, tex_size: Vector2) -> void:
+	var corners := [v0, v0 + Vector2(1, 0), v0 + Vector2(1, 1), v0 + Vector2(0, 1), v0 + Vector2(0.5, 0.5)]
+	# Diamond corners in the source image: top, right, bottom, left, centre.
+	var src_pts := [Vector2(0.5, 0.0), Vector2(1.0, 0.5), Vector2(0.5, 1.0), Vector2(0.0, 0.5), Vector2(0.5, 0.5)]
+	var base: int = batch.points.size()
+	for k in 5:
+		batch.points.append(ground_screen(corners[k]))
+		var sp: Vector2 = src.position + src_pts[k] * src.size
+		batch.uvs.append(sp / tex_size)
+		batch.colors.append(_shade(corners[k]))
+	for k in 4:
+		batch.indices.append(base + 4)
+		batch.indices.append(base + k)
+		batch.indices.append(base + (k + 1) % 4)
+
+
+## Builds the ground triangles for the current course and rotation.
+func _build_geometry() -> void:
+	_geometry_dirty = false
+	_built_rotation = rotation_steps
+	var vs := view_size()
+	var vw := int(vs.x)
+	var vh := int(vs.y)
+	var atlas_size := ATLAS.get_size()
+	var water_size := WATER_ANIM.get_size()
+	_diagonals = []
+	for d in vw + vh + 2:
+		_diagonals.append({"atlas": _new_batch(), "water": _new_batch()})
 
 	# Cache terrain per view cell, padded by one so lookups past the edge read -1.
 	var grid := PackedInt32Array()
@@ -162,36 +269,67 @@ func _draw() -> void:
 		for a in range(-1, vw + 1):
 			grid[(b + 1) * (vw + 2) + a + 1] = _view_cell(a, b)
 
+	# Base rough, one diamond per cell, filed under its diagonal.
+	var rough_src := Rect2(0, 0, TILE_W, TILE_H)
+	for b in vh:
+		for a in vw:
+			_add_tile(_diagonals[a + b].atlas, Vector2(a, b), rough_src, atlas_size)
+
+	# Overlays on the vertex tiles, layer by layer; vertex (i, j) goes with diagonal i + j.
 	for layer in LAYERS:
 		var row: int = layer[0]
 		var on: Array = layer[1]
 		for j in vh + 1:
 			for i in vw + 1:
-				# Corners of the vertex tile (i, j): the four cells around vertex (i, j).
-				var t_top := grid[j * (vw + 2) + i] # cell (i-1, j-1)
-				var t_right := grid[j * (vw + 2) + i + 1] # cell (i, j-1)
-				var t_left := grid[(j + 1) * (vw + 2) + i] # cell (i-1, j)
-				var t_bottom := grid[(j + 1) * (vw + 2) + i + 1] # cell (i, j)
 				var mask := 0
-				if on.has(t_top):
+				if on.has(grid[j * (vw + 2) + i]): # cell (i-1, j-1)
 					mask |= 8
-				if on.has(t_right):
+				if on.has(grid[j * (vw + 2) + i + 1]): # cell (i, j-1)
 					mask |= 4
-				if on.has(t_left):
+				if on.has(grid[(j + 1) * (vw + 2) + i]): # cell (i-1, j)
 					mask |= 2
-				if on.has(t_bottom):
+				if on.has(grid[(j + 1) * (vw + 2) + i + 1]): # cell (i, j)
 					mask |= 1
 				if mask == 0:
 					continue
-				var top := iso(Vector2(i - 0.5, j - 0.5))
-				var dest := Rect2(top - Vector2(TILE_W * 0.5, 0), Vector2(TILE_W, TILE_H))
+				var dg: Dictionary = _diagonals[mini(i + j, _diagonals.size() - 1)]
+				var v0 := Vector2(i - 0.5, j - 0.5)
 				if row == WATER_ROW:
-					draw_texture_rect_region(WATER_ANIM, dest,
-						Rect2(mask * TILE_W, water_frame * TILE_H, TILE_W, TILE_H))
+					_add_tile(dg.water, v0, Rect2(mask * TILE_W, 0, TILE_W, TILE_H), water_size)
 				else:
-					draw_texture_rect_region(ATLAS, dest, Rect2(mask * TILE_W, row * TILE_H, TILE_W, TILE_H))
+					_add_tile(dg.atlas, v0, Rect2(mask * TILE_W, row * TILE_H, TILE_W, TILE_H), atlas_size)
 
-	_draw_wear()
+	_build_skirt(vw, vh)
+
+
+## Earth walls along the two front edges of the map, from the ground down to
+## SKIRT_DEPTH steps below height 0, so hills at the edge don't float.
+func _build_skirt(vw: int, vh: int) -> void:
+	_skirt = _new_batch()
+	var tex_size := EARTH_WALL.get_size()
+	# Right-front edge: view x = vw, y from 0 to vh. Left-front edge: view y = vh, x from 0 to vw.
+	for k in vh:
+		_add_wall(Vector2(vw, k), Vector2(vw, k + 1), tex_size, WALL_SHADE_SE)
+	for k in vw:
+		_add_wall(Vector2(k, vh), Vector2(k + 1, vh), tex_size, WALL_SHADE_SW)
+
+
+func _add_wall(a: Vector2, b: Vector2, tex_size: Vector2, shade: float) -> void:
+	var top_a := ground_screen(a)
+	var top_b := ground_screen(b)
+	var bot_a := iso(a) + Vector2(0, SKIRT_DEPTH * STEP_PX)
+	var bot_b := iso(b) + Vector2(0, SKIRT_DEPTH * STEP_PX)
+	var base: int = _skirt.points.size()
+	var col := Color(shade, shade, shade)
+	# Texture runs one wall width (32 px) per tile edge and one step (8 px) per 8 px down.
+	var ha := (bot_a.y - top_a.y) / tex_size.y
+	var hb := (bot_b.y - top_b.y) / tex_size.y
+	for pt in [[top_a, Vector2(0, 0)], [top_b, Vector2(1, 0)], [bot_b, Vector2(1, hb)], [bot_a, Vector2(0, ha)]]:
+		_skirt.points.append(pt[0])
+		_skirt.uvs.append(pt[1])
+		_skirt.colors.append(col)
+	for idx in [0, 1, 2, 0, 2, 3]:
+		_skirt.indices.append(base + idx)
 
 
 ## Worn greens get a faint brown wash, stronger the lower the hole's condition.

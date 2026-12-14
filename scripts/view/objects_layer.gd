@@ -61,8 +61,8 @@ func _rebuild() -> void:
 			var h := absi((c.x * 73856093) ^ (c.y * 19349663))
 			var tex: Texture2D = TREE_TEXTURES[h % TREE_TEXTURES.size()]
 			var jitter := Vector2(((h >> 4) % 7) - 3, ((h >> 8) % 5) - 2)
-			var g: Vector2 = view.iso(Vector2(a + 0.5, b + 0.5)) + jitter
-			_static.append([g.y, tex, _anchor(tex, g)])
+			var g: Vector2 = view.tile_to_screen(p) + jitter
+			_static.append([view.depth_of(p) + jitter.y, tex, _anchor(tex, g)])
 
 	for b in course.buildings:
 		var item := building_item(b.type, b.cell, b.facing)
@@ -72,10 +72,10 @@ func _rebuild() -> void:
 		var hole: Dictionary = course.holes[i]
 		if course.in_bounds(hole.tee):
 			var g: Vector2 = view.tile_to_screen(course.cell_center(hole.tee))
-			_static.append([g.y - 0.1, TEE_MARKERS, _anchor(TEE_MARKERS, g)])
+			_static.append([view.depth_of(course.cell_center(hole.tee)) - 0.1, TEE_MARKERS, _anchor(TEE_MARKERS, g)])
 		if course.in_bounds(hole.cup):
 			var g: Vector2 = view.tile_to_screen(course.cell_center(hole.cup)) + Vector2(0, 3)
-			_static.append([g.y, FLAG, _anchor(FLAG, g)])
+			_static.append([view.depth_of(course.cell_center(hole.cup)) + 3.0, FLAG, _anchor(FLAG, g)])
 	_dirty = false
 
 
@@ -93,7 +93,7 @@ func building_item(type_id: String, origin: Vector2i, facing: int) -> Dictionary
 		max_x = maxf(max_x, p.x)
 		max_y = maxf(max_y, p.y)
 	var center := Vector2(origin) + Vector2(size) * 0.5
-	var front: Vector2 = view.tile_to_screen(center + Buildings.facing_dir(facing)) - view.tile_to_screen(center)
+	var front: Vector2 = view.iso(view.to_view(center + Buildings.facing_dir(facing))) - view.iso(view.to_view(center))
 	var q := 0
 	if front.x < 0.0 and front.y >= 0.0:
 		q = 1
@@ -107,7 +107,7 @@ func building_item(type_id: String, origin: Vector2i, facing: int) -> Dictionary
 	else:
 		tex = load("res://assets/buildings/%s.png" % type_id)
 	var g := Vector2((min_x + max_x) * 0.5, max_y)
-	return {"texture": tex, "pos": _anchor(tex, g), "depth": view.tile_to_screen(center).y}
+	return {"texture": tex, "pos": _anchor(tex, g), "depth": view.depth_of(center)}
 
 
 ## Top-left position that puts a sprite's bottom centre on ground point g.

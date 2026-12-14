@@ -19,6 +19,14 @@ const MISHIT_EXPERT := 0.01
 ## Putt make chance multiplier, beginner to expert. GUESS
 const PUTT_SKILL_MIN := 0.7
 const PUTT_SKILL_MAX := 1.05
+## Hills. A landed ball's roll bends downhill by ROLL_PULL per step of slope and
+## runs ROLL_SLOPE longer per step downhill (shorter uphill). Putts across a slope
+## break: each step of side slope per tile cuts the chance by PUTT_BREAK, and a
+## missed putt drifts downhill. All GUESSES.
+const ROLL_PULL := 0.35
+const ROLL_SLOPE := 0.6
+const PUTT_BREAK := 0.45
+const PUTT_DRIFT := 0.5
 const FAIRWAY_CARRY := 21.0 # tiles (210 yds) longest club off the deck, for an expert
 
 ## 0 = beginner, 1 = expert.
@@ -66,6 +74,11 @@ func _putt(course, pos: Vector2, cup: Vector2, lie: int, rng: RandomNumberGenera
 	var d_ft: float = pos.distance_to(cup) * course.YARDS_PER_TILE * 3.0
 	var p := 1.0 / (1.0 + pow(d_ft / 9.0, 2.0))
 	p = clampf(p * lerpf(PUTT_SKILL_MIN, PUTT_SKILL_MAX, skill) * lerpf(0.75, 1.0, condition), 0.0, 0.99)
+	var line := (cup - pos).normalized()
+	var slope: Vector2 = course.slope_at(cup)
+	if line != Vector2.ZERO:
+		# Breaking putts (slope across the line) are harder to hole.
+		p *= clampf(1.0 - absf(slope.cross(line)) * PUTT_BREAK, 0.4, 1.0)
 	if d_ft < 1.0:
 		p = 1.0
 	var shot := {
@@ -78,9 +91,10 @@ func _putt(course, pos: Vector2, cup: Vector2, lie: int, rng: RandomNumberGenera
 		shot.outcome = "Holed"
 		return shot
 	var miss_ft := maxf(0.8, d_ft * rng.randf_range(0.03, 0.12) * lerpf(1.2, 0.8, skill) * lerpf(1.5, 1.0, condition)) # GUESS
-	var line := (cup - pos).normalized()
 	var past := 1.0 if rng.randf() < 0.6 else -1.0
 	var rest := cup + line.rotated(rng.randf_range(-0.6, 0.6)) * past * (miss_ft / 30.0)
+	# A miss on a slope keeps trickling downhill.
+	rest -= slope.limit_length(1.0) * PUTT_DRIFT * (miss_ft / 30.0)
 	var rest_lie: int = course.play_at(rest)
 	if rest_lie == -1 or rest_lie == T.WATER:
 		rest = cup - line * (miss_ft / 30.0)
@@ -100,7 +114,10 @@ func _full_shot(course, pos: Vector2, cup: Vector2, lie: int, on_tee: bool, rng:
 	var aim := target - pos
 	var planned := aim.length()
 	var dir := aim.normalized().rotated(deg_to_rad(rng.randfn(0.0, spread_deg)))
-	var carry := maxf(0.2, planned * (1.0 + rng.randfn(0.0, dist_sd)))
+	# Hills: the golfer swings for the distance the shot plays (longer uphill),
+	# and the ball comes down that much shorter on the flat map.
+	var climb := _climb(course, pos, target)
+	var carry := maxf(0.2, (planned + climb) * (1.0 + rng.randfn(0.0, dist_sd)) - climb)
 	# GUESS: weaker golfers sometimes mishit (top or chunk) and the ball goes nowhere near.
 	var mishit := rng.randf() < lerpf(MISHIT_BEGINNER, MISHIT_EXPERT, skill)
 	if mishit:
@@ -144,13 +161,16 @@ func _full_shot(course, pos: Vector2, cup: Vector2, lie: int, on_tee: bool, rng:
 		shot.outcome = "Water, +1"
 		return shot
 
-	# Roll out, stopping early in sand, trees, water edge or the map edge.
-	var roll: float = carry * T.ROLL[land_lie]
+	# Roll out, stopping early in sand, trees, water edge or the map edge. On a
+	# slope the ball is pulled downhill and runs further downhill, less uphill.
+	var slope: Vector2 = course.slope_at(land)
+	var roll_dir := (dir - slope * ROLL_PULL).normalized()
+	var roll: float = carry * T.ROLL[land_lie] * clampf(1.0 - slope.dot(roll_dir) * ROLL_SLOPE, 0.3, 2.5)
 	var rest := land
 	var step := 0.2
 	var travelled := 0.0
 	while travelled < roll:
-		var nxt := rest + dir * minf(step, roll - travelled)
+		var nxt := rest + roll_dir * minf(step, roll - travelled)
 		var t: int = course.play_at(nxt)
 		if t == -1 or t == T.WATER or _in_building(course, nxt):
 			break
@@ -175,6 +195,11 @@ func _full_shot(course, pos: Vector2, cup: Vector2, lie: int, on_tee: bool, rng:
 	return shot
 
 
+## Extra tiles a shot from a to b plays because of the climb (negative downhill).
+static func _climb(course, a: Vector2, b: Vector2) -> float:
+	return course.elevation_yards(a, b) / course.YARDS_PER_TILE
+
+
 ## Picks where to aim: the spot that leaves the least distance to the cup,
 ## plus a cost for the terrain likely to be hit given the golfer's spread.
 func choose_target(course, pos: Vector2, cup: Vector2, max_carry: float, spread_deg: float) -> Vector2:
@@ -182,7 +207,7 @@ func choose_target(course, pos: Vector2, cup: Vector2, max_carry: float, spread_
 	var d := to_cup.length()
 	var base := to_cup.angle()
 	var candidates: Array[Vector2] = []
-	if d <= max_carry:
+	if d + _climb(course, pos, cup) <= max_carry:
 		candidates.append(cup)
 	for ai in range(-9, 10):
 		var a := base + deg_to_rad(ai * 5.0)
@@ -190,7 +215,10 @@ func choose_target(course, pos: Vector2, cup: Vector2, max_carry: float, spread_
 			var dist := max_carry * (0.25 + 0.75 * di / 10.0)
 			if dist > d + 1.5:
 				continue
-			candidates.append(pos + Vector2.from_angle(a) * dist)
+			var c := pos + Vector2.from_angle(a) * dist
+			if dist + _climb(course, pos, c) > max_carry * 1.02:
+				continue # too far once the climb is counted
+			candidates.append(c)
 
 	var best := pos + to_cup.normalized() * minf(d, max_carry)
 	var best_score := INF

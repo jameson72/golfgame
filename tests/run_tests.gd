@@ -41,6 +41,8 @@ func _initialize() -> void:
 	_run("thoughts summarize counts water/sand", _test_summarize)
 	_run("hole_traits spots island greens, doglegs, trees and open holes", _test_hole_traits)
 	_run("9-hole showcase course is complete and varied", _test_sample_nine)
+	_run("hills: heights, slopes, levelling, saves", _test_hills)
+	_run("hills: uphill plays longer, putts break, picking works", _test_hill_play)
 	print("== %d passed, %d failed ==" % [_passed, _failed])
 	if _failed > 0:
 		print("Failed: " + ", ".join(PackedStringArray(_failed_names)))
@@ -689,5 +691,108 @@ func _test_sample_nine() -> bool:
 		c.current = i
 		var r: Dictionary = sim.play(c, rng)
 		_expect(r.strokes >= 1 and r.strokes <= 12, "hole %d plays in a sane number of strokes" % (i + 1))
+	return true
+
+
+func _neighbours_ok(c) -> bool:
+	for y in c.H + 1:
+		for x in c.W + 1:
+			var h: int = c.vertex_height(Vector2i(x, y))
+			if x < c.W and absi(h - c.vertex_height(Vector2i(x + 1, y))) > 1:
+				return false
+			if y < c.H and absi(h - c.vertex_height(Vector2i(x, y + 1))) > 1:
+				return false
+	return true
+
+
+func _test_hills() -> bool:
+	var c = CourseData.new()
+	c.clear()
+	_expect(not c.has_hills(), "new course is flat")
+	for k in 5:
+		c.raise_cells(c.cells_in_brush(Vector2i(20, 20), 2), 1)
+	_expect_eq(c.vertex_height(Vector2i(20, 20)), 5, "raised five steps")
+	_expect(_neighbours_ok(c), "no cliffs after raising")
+	_expect(c.height_at(Vector2(20, 20)) > c.height_at(Vector2(10, 20)), "hill is higher than the flat")
+	_expect(c.slope_at(Vector2(16.5, 20.5)).x > 0.0, "slope points uphill toward the hill")
+	for k in 9:
+		c.raise_cells(c.cells_in_brush(Vector2i(20, 20), 0), 1)
+	_expect(c.vertex_height(Vector2i(20, 20)) <= c.MAX_HEIGHT, "height capped")
+	_expect(_neighbours_ok(c), "no cliffs at the top")
+	c.raise_cells(c.cells_in_brush(Vector2i(20, 20), 0), -1)
+	_expect(_neighbours_ok(c), "no cliffs after lowering")
+	c.level_cells(c.cells_in_brush(Vector2i(20, 20), 3), 2)
+	_expect_eq(c.vertex_height(Vector2i(20, 20)), 2, "levelled to 2")
+	_expect(c.cell_level(Vector2i(20, 20)), "levelled cell is level")
+	_expect(_neighbours_ok(c), "no cliffs after levelling")
+
+	# Water lies flat when painted.
+	c.paint_cells(c.cells_in_brush(Vector2i(18, 22), 1), T.WATER)
+	for cell in c.cells_in_brush(Vector2i(18, 22), 1):
+		_expect(c.cell_level(cell), "water cell %s is level" % str(cell))
+
+	# Buildings need level ground.
+	c.raise_cells(c.cells_in_brush(Vector2i(41, 10), 0), 1)
+	_expect(c.building_problem("restroom_hut", Vector2i(40, 10), 0) != "", "no building on a slope")
+	_expect_eq(c.building_problem("restroom_hut", Vector2i(50, 30), 0), "", "building on the flat is fine")
+
+	# Save and load keep heights; old saves load flat.
+	var d: Dictionary = JSON.parse_string(JSON.stringify(c.to_dict()))
+	var c2 = CourseData.new()
+	_expect_eq(c2.from_dict(d), "", "loads")
+	_expect_eq(c2.heights, c.heights, "heights saved")
+	d.erase("heights")
+	d.version = 3
+	_expect_eq(c2.from_dict(d), "", "version 3 loads")
+	_expect(not c2.has_hills(), "old save is flat")
+	d.heights = Marshalls.raw_to_base64(PackedByteArray([1, 2, 3]))
+	d.version = 4
+	_expect(c2.from_dict(d) != "", "damaged heights rejected")
+	return true
+
+
+func _test_hill_play() -> bool:
+	var c = CourseData.new()
+	c.build_sample_course()
+	c.current = 0
+	var tee: Vector2 = c.cell_center(c.holes[0].tee)
+	var cup: Vector2 = c.cell_center(c.holes[0].cup)
+	for k in 6:
+		c.raise_cells(c.cells_in_brush(c.holes[0].cup, 6), 1)
+	_expect(c.plays_like_of(0) > c.hole_yards_of(0), "uphill hole plays longer")
+	_expect(c.elevation_yards(cup, tee) < 0.0, "downhill plays shorter")
+	_expect(HoleTraits.traits_of(c, 0).has("uphill"), "uphill trait")
+
+	# Picking: screen_to_tile undoes tile_to_screen on a hill, in every rotation.
+	var v = CourseView.new()
+	v.course = c
+	for r in 4:
+		v.rotation_steps = r
+		for p in [cup, cup + Vector2(2.3, -1.7), tee]:
+			var back: Vector2 = v.screen_to_tile(v.tile_to_screen(p))
+			_expect(back.distance_to(p) < 0.05, "pick %s at rotation %d (got %s)" % [str(p), r, str(back)])
+	v.free()
+
+	# A green tilted across the line makes putts harder.
+	var sim = GolferSim.new()
+	sim.skill = 0.5
+	var flat = CourseData.new()
+	flat.build_sample_course()
+	var tilted = CourseData.new()
+	tilted.build_sample_course()
+	for k in 2:
+		tilted.raise_cells(tilted.cells_in_brush(tilted.holes[0].cup + Vector2i(0, -3), 2), 1)
+	var putts_flat := 0
+	var putts_tilt := 0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 21
+	for k in 300:
+		for s in sim.play(flat, rng).shots:
+			putts_flat += 1 if s.kind == "putt" else 0
+	rng.seed = 21
+	for k in 300:
+		for s in sim.play(tilted, rng).shots:
+			putts_tilt += 1 if s.kind == "putt" else 0
+	_expect(putts_tilt > putts_flat, "more putts on a tilted green (%d vs %d)" % [putts_tilt, putts_flat])
 	return true
 

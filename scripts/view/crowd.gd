@@ -118,7 +118,7 @@ func sprites() -> Array:
 		if anim == "walk":
 			frame = frame % CharacterSprites.strip_length(actor.chars, "walk")
 		var f := CharacterSprites.frame(actor.chars, feet, face, anim, frame)
-		f.depth = feet.y
+		f.depth = view.depth_of(s.pos)
 		out.append(f)
 		if s.get("tool", "") == "mower":
 			out.append(_mower(s.pos, s.face))
@@ -140,7 +140,7 @@ func _mower(pos: Vector2, face: Vector2) -> Dictionary:
 	var tex: Texture2D = MOWERS[q]
 	var top_left := p - Vector2(floorf(tex.get_width() * 0.5), tex.get_height() - 4)
 	return {"texture": tex, "rect": Rect2(top_left, tex.get_size()), "src": Rect2(Vector2.ZERO, tex.get_size()),
-		"depth": p.y}
+		"depth": view.depth_of(ahead)}
 
 
 func _draw() -> void:

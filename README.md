@@ -22,6 +22,8 @@ New to Godot or git? Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.m
 | Middle drag, WASD or arrows | Pan |
 | Mouse wheel | Zoom |
 | Q / E | Rotate the view a quarter turn |
+| ] / [ or the toolbar | Raise / lower ground under the brush (right-click does the opposite) |
+| \\ or the toolbar | Level ground: drag to flatten to the height where you started |
 | Ctrl+Z | Undo the last edit |
 | Space | Play the current hole |
 
@@ -92,4 +94,11 @@ duffer dreads it), and the report names a signature hole when one stands out.
 ## Design guesses to revisit
 All numbers in `scripts/sim/terrain.gd` and `scripts/sim/golfer_sim.gd` are first-pass tuning, and golfers
 currently score better than real golfers would (run the tests to see averages per skill).
-Balls fly over trees, there is no wind, slope or terrain height yet, and golfers walk in straight lines.
+Balls fly over trees and there is no wind.
+
+## Hills
+Every grid corner has a height from 0 to 12 steps (1 step = 3 yards up, 8 px on screen). Neighbouring corners
+differ by at most one step, so raising a spot builds a smooth slope around it. Moving earth costs money per step.
+Uphill shots play longer and downhill shorter (the status bar shows "plays N"), balls roll downhill, putts
+break on sloping greens, walking uphill is slower, water stays flat and buildings need level ground.
+Hole traits now include elevated tee, uphill hole and sloping green.

@@ -22,6 +22,12 @@ const TRAITS := {
 		"appeal": {"challenge": 0.3, "scenery": 0.8}},
 	"risk_reward": {"name": "Risk and reward", "blurb": "A par 5 short enough to reach in two, with trouble by the green.",
 		"appeal": {"challenge": 0.8, "length": 0.3, "easy": -0.2}},
+	"elevated_tee": {"name": "Elevated tee", "blurb": "The tee sits well above the green: a view, and the ball flies further.",
+		"appeal": {"scenery": 0.8, "easy": 0.3}},
+	"uphill": {"name": "Uphill", "blurb": "The green sits well above the tee, so the hole plays long.",
+		"appeal": {"challenge": 0.5, "length": 0.4, "easy": -0.5}},
+	"sloping_green": {"name": "Sloping green", "blurb": "The green tilts, so putts break.",
+		"appeal": {"challenge": 0.6, "easy": -0.6}},
 	"wide_open": {"name": "Wide open", "blurb": "No water, sand or trees near the line of play.",
 		"appeal": {"challenge": -0.6, "scenery": -0.4, "easy": 0.8}},
 }
@@ -37,6 +43,10 @@ const TREE_BAND := 3.0
 const TREE_MIN_EACH_SIDE := 6
 ## Risk and reward: par 5s up to this many yards. GUESS
 const RISK_REWARD_MAX_YARDS := 500
+## Elevated tee / uphill: this many steps of height between tee and cup. GUESS
+const ELEVATION_STEPS := 2.0
+## Sloping green: side slope at the cup of at least this many steps per tile. GUESS
+const GREEN_SLOPE := 0.4
 
 
 ## Trait ids for hole i, in TRAITS order. [] if the hole isn't ready.
@@ -108,7 +118,14 @@ static func traits_of(course, i: int) -> Array:
 		out.append("tree_lined")
 	if course.par_of(i) == 5 and course.hole_yards_of(i) <= RISK_REWARD_MAX_YARDS and green_trouble:
 		out.append("risk_reward")
-	if not trouble_near and left + right < TREE_MIN_EACH_SIDE:
+	var rise: float = course.height_at(cup) - course.height_at(tee)
+	if rise <= -ELEVATION_STEPS:
+		out.append("elevated_tee")
+	elif rise >= ELEVATION_STEPS:
+		out.append("uphill")
+	if course.slope_at(cup).length() >= GREEN_SLOPE:
+		out.append("sloping_green")
+	if not trouble_near and left + right < TREE_MIN_EACH_SIDE and absf(rise) < ELEVATION_STEPS:
 		out.append("wide_open")
 	# Keep TRAITS order so lists read the same way everywhere.
 	var ordered: Array = []

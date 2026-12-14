@@ -16,6 +16,8 @@ const FRAME_TIME := 0.08 # per swing or putt frame
 const STRIP_FRAMES := {"swing": 9, "putt": 7}
 const IMPACT_FRAME := {"swing": 4, "putt": 3}
 const THINK_TIME := 2.5
+## Extra walking cost per step of slope per tile, so golfers go round hills. GUESS
+const HILL_WALK_COST := 0.8
 ## Walking speed multiplier for this build (marshals keep golfers moving).
 static var _speed := 1.0
 ## Walking cost per terrain (T order: rough, fairway, green, sand, water, trees, path).
@@ -211,7 +213,9 @@ static func _build_paths(course) -> AStarGrid2D:
 			if cost <= 0.0 or course.building_at(c) != -1:
 				_astar.set_point_solid(c, true)
 			else:
-				_astar.set_point_weight_scale(c, cost)
+				# Hills are harder going: steeper cells cost more to cross.
+				var steep: float = course.slope_at(Vector2(c) + Vector2(0.5, 0.5)).length()
+				_astar.set_point_weight_scale(c, cost * (1.0 + steep * HILL_WALK_COST))
 	return _astar
 
 

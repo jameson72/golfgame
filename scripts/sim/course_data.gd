@@ -9,13 +9,22 @@ const W := 64
 const H := 44
 const YARDS_PER_TILE := 10.0 # GUESS: one tile is 10 yards
 const MAX_HOLES := 18
-const SAVE_VERSION := 3 # 2 added buildings, 3 hole condition; older saves still load
+const SAVE_VERSION := 4 # 2 buildings, 3 hole condition, 4 heights; older saves still load
+## Ground height: whole steps on the grid vertices (the tile corners), 0 to MAX_HEIGHT.
+## Neighbouring vertices differ by at most one step, so the ground is all slopes,
+## no cliffs. The view draws one step as 8 pixels.
+const MAX_HEIGHT := 12
+## How much longer a shot plays per step uphill (shorter downhill). GUESS
+const YARDS_PER_STEP := 3.0
 const Buildings = preload("res://scripts/sim/buildings.gd")
 
 ## Emitted whenever terrain or holes change, so views can redraw.
 signal changed
 
 var tiles := PackedByteArray()
+## Vertex heights, (W + 1) x (H + 1), row by row. Vertex (x, y) is the top-left
+## corner of cell (x, y).
+var heights := PackedByteArray()
 ## Each hole is {"tee": Vector2i, "cup": Vector2i, "condition": float}; (-1, -1) means
 ## not placed yet. condition (0-100) is how well kept the hole is: play wears it
 ## down and greenskeepers restore it (see club.gd).
@@ -103,16 +112,27 @@ func paint(center: Vector2i, t: int, radius: int) -> void:
 
 
 func paint_cells(cells: Array, t: int) -> void:
+	var painted: Array = []
 	for c in cells:
 		# Ground under buildings stays as it was.
 		if building_at(c) == -1:
 			set_cell(c, t)
+			painted.append(c)
+	if t == T.WATER and not painted.is_empty():
+		# Water lies flat: level the painted cells to their lowest corner.
+		var low := MAX_HEIGHT
+		for c in painted:
+			for v in cell_corners(c):
+				low = mini(low, vertex_height(v))
+		_set_vertices(_corners_of(painted), low)
 	changed.emit()
 
 
 func clear() -> void:
 	tiles.resize(W * H)
 	tiles.fill(T.ROUGH)
+	heights.resize((W + 1) * (H + 1))
+	heights.fill(0)
 	buildings = []
 	_reindex_buildings()
 	holes = [_empty_hole()]
@@ -145,6 +165,8 @@ func building_problem(type_id: String, origin: Vector2i, facing: int) -> String:
 		var t := get_cell(c)
 		if t == T.WATER or t == T.GREEN or t == T.SAND:
 			return "on water, a green or sand"
+		if not cell_level(c):
+			return "on sloping ground (level it first)"
 		for h in holes:
 			if h.tee == c or h.cup == c:
 				return "on a tee or cup"
@@ -239,6 +261,12 @@ func hole_yards_of(i: int) -> int:
 
 
 ## GUESS: par from straight-line length, roughly like real course guidelines.
+## Yards the hole plays, counting the climb from tee to green (par uses the flat yards).
+func plays_like_of(i: int) -> int:
+	var h: Dictionary = holes[i]
+	return roundi(hole_yards_of(i) + elevation_yards(cell_center(h.tee), cell_center(h.cup)))
+
+
 func par_of(i: int) -> int:
 	var y := hole_yards_of(i)
 	if y <= 250:
@@ -256,6 +284,140 @@ func par() -> int:
 	return par_of(current)
 
 
+# --- Height --------------------------------------------------------------------
+
+func vertex_in_bounds(v: Vector2i) -> bool:
+	return v.x >= 0 and v.y >= 0 and v.x <= W and v.y <= H
+
+
+## Height of a grid vertex in steps; vertices off the map read as the nearest edge.
+func vertex_height(v: Vector2i) -> int:
+	return heights[clampi(v.y, 0, H) * (W + 1) + clampi(v.x, 0, W)]
+
+
+## The four corners of a cell: top-left, top-right, bottom-right, bottom-left.
+static func cell_corners(c: Vector2i) -> Array:
+	return [c, c + Vector2i(1, 0), c + Vector2i(1, 1), c + Vector2i(0, 1)]
+
+
+func cell_level(c: Vector2i) -> bool:
+	var h := vertex_height(c)
+	for v in cell_corners(c):
+		if vertex_height(v) != h:
+			return false
+	return true
+
+
+## Ground height in steps at any point (tile units), blended from the corners.
+func height_at(p: Vector2) -> float:
+	var fx := clampf(p.x, 0.0, W)
+	var fy := clampf(p.y, 0.0, H)
+	var x0 := mini(floori(fx), W - 1)
+	var y0 := mini(floori(fy), H - 1)
+	var u := fx - x0
+	var v := fy - y0
+	var h00 := float(heights[y0 * (W + 1) + x0])
+	var h10 := float(heights[y0 * (W + 1) + x0 + 1])
+	var h01 := float(heights[(y0 + 1) * (W + 1) + x0])
+	var h11 := float(heights[(y0 + 1) * (W + 1) + x0 + 1])
+	return lerpf(lerpf(h00, h10, u), lerpf(h01, h11, u), v)
+
+
+## Uphill direction and steepness at p: steps of height per tile in x and y.
+func slope_at(p: Vector2) -> Vector2:
+	var c := Vector2i(clampi(floori(p.x), 0, W - 1), clampi(floori(p.y), 0, H - 1))
+	var h00 := float(vertex_height(c))
+	var h10 := float(vertex_height(c + Vector2i(1, 0)))
+	var h01 := float(vertex_height(c + Vector2i(0, 1)))
+	var h11 := float(vertex_height(c + Vector2i(1, 1)))
+	return Vector2(((h10 - h00) + (h11 - h01)) * 0.5, ((h01 - h00) + (h11 - h10)) * 0.5)
+
+
+func has_hills() -> bool:
+	for h in heights:
+		if h != heights[0]:
+			return true
+	return false
+
+
+## Every distinct corner of these cells.
+static func _corners_of(cells: Array) -> Array:
+	var seen := {}
+	for c in cells:
+		for v in cell_corners(c):
+			seen[v] = true
+	return seen.keys()
+
+
+## Raises (delta > 0) or lowers the corners of these cells by one step, and lets
+## the ground around follow so no two neighbours differ by more than one step.
+## Returns how many vertex steps changed in all (for the cost).
+func raise_cells(cells: Array, delta: int) -> int:
+	var targets := {}
+	for v in _corners_of(cells):
+		if vertex_in_bounds(v):
+			targets[v] = clampi(vertex_height(v) + signi(delta), 0, MAX_HEIGHT)
+	var n := _apply_heights(targets)
+	if n > 0:
+		changed.emit()
+	return n
+
+
+## Sets the corners of these cells to one height (the height of the first cell's
+## top-left corner if target < 0), with the ground around following. Returns steps changed.
+func level_cells(cells: Array, target: int = -1) -> int:
+	if cells.is_empty():
+		return 0
+	var h: int = target if target >= 0 else vertex_height(cells[0])
+	var n := _set_vertices(_corners_of(cells), clampi(h, 0, MAX_HEIGHT))
+	if n > 0:
+		changed.emit()
+	return n
+
+
+func _set_vertices(verts: Array, h: int) -> int:
+	var targets := {}
+	for v in verts:
+		if vertex_in_bounds(v):
+			targets[v] = h
+	return _apply_heights(targets)
+
+
+## Sets fixed vertex heights, then moves neighbours (breadth first) until no two
+## neighbouring vertices differ by more than one step. Fixed vertices win.
+func _apply_heights(targets: Dictionary) -> int:
+	var changed_steps := 0
+	var todo: Array = []
+	for v in targets:
+		var old := vertex_height(v)
+		if old != targets[v]:
+			changed_steps += absi(old - targets[v])
+			heights[v.y * (W + 1) + v.x] = targets[v]
+		todo.append(v)
+	var i := 0
+	while i < todo.size():
+		var v: Vector2i = todo[i]
+		i += 1
+		var hv := vertex_height(v)
+		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var n: Vector2i = v + d
+			if not vertex_in_bounds(n) or targets.has(n):
+				continue
+			var hn := vertex_height(n)
+			var want := clampi(hn, hv - 1, hv + 1)
+			if want != hn:
+				heights[n.y * (W + 1) + n.x] = want
+				changed_steps += absi(want - hn)
+				todo.append(n)
+	return changed_steps
+
+
+## How many yards longer (+) or shorter (-) a shot from a to b plays because of
+## the climb. GUESS
+func elevation_yards(a: Vector2, b: Vector2) -> float:
+	return (height_at(b) - height_at(a)) * YARDS_PER_STEP
+
+
 # --- Save and load -----------------------------------------------------------
 
 func to_dict() -> Dictionary:
@@ -268,6 +430,7 @@ func to_dict() -> Dictionary:
 	return {
 		"version": SAVE_VERSION, "w": W, "h": H,
 		"tiles": Marshalls.raw_to_base64(tiles), "holes": hs, "buildings": bs,
+		"heights": Marshalls.raw_to_base64(heights),
 	}
 
 
@@ -284,7 +447,19 @@ func from_dict(d: Dictionary) -> String:
 	for v in raw:
 		if v >= T.NAMES.size():
 			return "tile data has an unknown terrain"
+	var hraw := PackedByteArray()
+	if d.has("heights"):
+		hraw = Marshalls.base64_to_raw(str(d.heights))
+		if hraw.size() != (W + 1) * (H + 1):
+			return "height data is damaged"
+		for v in hraw:
+			if v > MAX_HEIGHT:
+				return "height data is out of range"
+	else:
+		hraw.resize((W + 1) * (H + 1))
+		hraw.fill(0)
 	tiles = raw
+	heights = hraw
 	holes = []
 	for a in d.get("holes", []):
 		var cond: float = clampf(float(a[4]), 0.0, 100.0) if a.size() > 4 else 100.0
@@ -344,6 +519,7 @@ func _paint_path(path: Array, r: float, t: int) -> void:
 ## a dogleg par 4, a par 3 over water and a long par 5.
 func build_sample_course() -> void:
 	tiles.fill(T.ROUGH)
+	heights.fill(0)
 
 	# Hole 1: dogleg par 4 along the bottom of the map.
 	_paint_path([Vector2(6, 38), Vector2(22, 38), Vector2(32, 31), Vector2(40, 27)], 2.6, T.FAIRWAY)
@@ -394,6 +570,7 @@ func build_sample_course() -> void:
 ## buildings a 9-hole course needs.
 func build_sample_nine() -> void:
 	tiles.fill(T.ROUGH)
+	heights.fill(0)
 
 	# 1. Par 4 between two lines of trees.
 	_paint_capsule(Vector2(4, 38.5), Vector2(32, 38.5), 0.8, T.TREES)
@@ -463,6 +640,45 @@ func build_sample_nine() -> void:
 	for a in [[3, 41, 34, 41], [40, 40, 50, 32], [60, 42, 46, 20], [56, 6, 6, 4], [4, 10, 8, 24],
 			[16, 29, 41, 31], [44, 24, 34, 24], [38, 19, 12, 17], [13, 21, 10, 35]]:
 		holes.append({"tee": Vector2i(a[0], a[1]), "cup": Vector2i(a[2], a[3]), "condition": 100.0})
+
+	# Hills: a high tee for the par 5, an uphill par 4, a rolling rise in the
+	# middle and a tilted green on the 5th. Then water and buildings are levelled.
+	for k in 6:
+		raise_cells(cells_in_brush(Vector2i(57, 7), 6 - k), 1)
+	for k in 4:
+		raise_cells(cells_in_brush(Vector2i(42, 29), 4 - k), 1)
+	for k in 2:
+		raise_cells(cells_in_brush(Vector2i(26, 20), 6 - k * 2), 1)
+	raise_cells(cells_in_brush(Vector2i(6, 22), 2), 1)
+	_level_water()
+	for b in buildings:
+		var cells := Buildings.cells(b.type, b.cell, b.facing)
+		_set_vertices(_corners_of(cells), vertex_height(b.cell))
 	current = 0
 	changed.emit()
+
+
+## Levels every pond to its lowest corner, so water lies flat.
+func _level_water() -> void:
+	var seen := {}
+	for y in H:
+		for x in W:
+			var start := Vector2i(x, y)
+			if seen.has(start) or get_cell(start) != T.WATER:
+				continue
+			var body: Array = []
+			var todo: Array = [start]
+			seen[start] = true
+			while not todo.is_empty():
+				var c: Vector2i = todo.pop_back()
+				body.append(c)
+				for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					var n: Vector2i = c + d
+					if not seen.has(n) and get_cell(n) == T.WATER:
+						seen[n] = true
+						todo.append(n)
+			var low := MAX_HEIGHT
+			for v in _corners_of(body):
+				low = mini(low, vertex_height(v))
+			_set_vertices(_corners_of(body), low)
 

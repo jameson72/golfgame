@@ -30,7 +30,7 @@ UI_FILES = ["ninepatch/%s.png" % n for n in
             ["panel", "panel_dark", "button_normal", "button_hover", "button_pressed", "bubble", "bubble_tail"]] + \
            ["icons/icon_%s.png" % n for n in
             ["rough", "fairway", "green", "bunker", "water", "tree", "path", "tee", "cup", "building",
-             "rotate_left", "rotate_right", "undo", "money"]]
+             "rotate_left", "rotate_right", "undo", "money", "raise", "lower"]]
 GOLFER_STRIPS = ["walk", "swing", "putt"]
 DIAGONALS = ["south-east", "south-west", "north-east", "north-west"]
 GOLFER_DIRS = ["south", "south-west", "west", "north-west", "north", "north-east", "east", "south-east"]
@@ -135,6 +135,37 @@ def copy_equipment(design, repo):
             shutil.copy(os.path.join(design, "objects", name), os.path.join(out, name))
 
 
+def build_level_icon(design, repo):
+    """icon_level from the art folder, or a stand-in made from raise + lower halves."""
+    from PIL import Image
+    icons = os.path.join(design, "ui", "icons")
+    out = os.path.join(repo, "assets", "ui", "icon_level.png")
+    src = os.path.join(icons, "icon_level.png")
+    if os.path.exists(src):
+        shutil.copy(src, out)
+        return
+    up = Image.open(os.path.join(icons, "icon_raise.png")).convert("RGBA")
+    down = Image.open(os.path.join(icons, "icon_lower.png")).convert("RGBA")
+    img = up.copy()
+    img.paste(down.crop((16, 0, 32, 32)), (16, 0))
+    img.save(out)
+
+
+def build_earth_wall(design, repo):
+    """The map-edge skirt: grass lip on top, then earth tiled down to 128 px (16 steps)."""
+    from PIL import Image
+    hills = os.path.join(design, "tiles", "hills")
+    top = Image.open(os.path.join(hills, "earth_wall_top.png")).convert("RGBA")
+    body = Image.open(os.path.join(hills, "earth_wall.png")).convert("RGBA")
+    out = Image.new("RGBA", (32, 128))
+    y = top.size[1]
+    while y < 128:
+        out.paste(body, (0, y))
+        y += body.size[1]
+    out.alpha_composite(top, (0, 0))
+    out.save(os.path.join(repo, "assets", "tiles", "earth_wall.png"))
+
+
 def copy_extra_golfers(design, repo):
     """Golfers b, c and d plus staff (greenskeeper, marshal): 8-direction idles, 4-diagonal walks, and swing/putt strips where they exist."""
     for g in ["golfer_b", "golfer_c", "golfer_d", "greenskeeper", "marshal"]:
@@ -157,3 +188,5 @@ if __name__ == "__main__":
     copy_buildings(sys.argv[1], sys.argv[2])
     copy_decor(sys.argv[1], sys.argv[2])
     copy_equipment(sys.argv[1], sys.argv[2])
+    build_earth_wall(sys.argv[1], sys.argv[2])
+    build_level_icon(sys.argv[1], sys.argv[2])

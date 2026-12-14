@@ -23,11 +23,18 @@ const TOOL_ICONS := [
 	preload("res://assets/ui/icon_water.png"), preload("res://assets/ui/icon_tree.png"),
 	preload("res://assets/ui/icon_path.png"), preload("res://assets/ui/icon_tee.png"),
 	preload("res://assets/ui/icon_cup.png"), preload("res://assets/ui/icon_building.png"),
+	preload("res://assets/ui/icon_raise.png"), preload("res://assets/ui/icon_lower.png"),
+	preload("res://assets/ui/icon_level.png"),
 ]
 
 const TOOL_TEE := 7
 const TOOL_CUP := 8
 const TOOL_BUILD := 9
+## Ground height tools: raise or lower the brush one step per click, or drag to
+## level ground to the height where the drag started.
+const TOOL_RAISE := 10
+const TOOL_LOWER := 11
+const TOOL_LEVEL := 12
 const PAN_SPEED := 700.0
 const SAVE_PATH := "user://course.json"
 const SIM_COUNT := 50
@@ -78,6 +85,8 @@ var money_label: Label
 var fee_box: SpinBox
 var staff_boxes := {} # STAFF id -> SpinBox
 var dues_box: SpinBox
+## Height the Level tool drags the ground to (-1 until the drag starts).
+var level_height := -1
 ## True while a sample course or save is being loaded, so goals aren't paid for it.
 var suppress_goals := false
 var goals_dialog: AcceptDialog
@@ -139,10 +148,13 @@ func _build_ui() -> void:
 	names.append("Tee")
 	names.append("Cup")
 	names.append("Build (0, R turns)")
+	names.append("Raise ground (])")
+	names.append("Lower ground ([)")
+	names.append("Level ground (\\)")
 	for i in names.size():
 		var b := Button.new()
 		b.icon = TOOL_ICONS[i]
-		b.tooltip_text = "%d: %s" % [(i + 1) % 10, names[i]]
+		b.tooltip_text = ("%d: %s" % [(i + 1) % 10, names[i]]) if i < 10 else names[i]
 		b.toggle_mode = true
 		b.button_group = group
 		b.focus_mode = Control.FOCUS_NONE
@@ -337,7 +349,7 @@ func _build_ui() -> void:
 	side.add_child(log_label)
 
 	var help := Label.new()
-	help.text = "Keys 1-9, 0: tools   R: turn building\nLeft drag: paint / place   Right drag: erase\nMiddle drag or WASD: pan   Wheel: zoom\nQ / E: rotate   Ctrl+Z: undo   Space: play hole"
+	help.text = "Keys 1-9, 0: tools   R: turn building\nLeft drag: paint / place   Right drag: erase\nMiddle drag or WASD: pan   Wheel: zoom\nQ / E: rotate   Ctrl+Z: undo   Space: play hole\n] / [: raise / lower ground   \\: level ground"
 	help.add_theme_font_size_override("font_size", 11)
 	help.modulate = Color(1, 1, 1, 0.7)
 	side.add_child(help)
@@ -409,7 +421,10 @@ func _refresh_panels() -> void:
 	if not course.hole_ready(i):
 		status_label.text = "Place a tee (8) and a cup (9) for this hole."
 	else:
-		status_label.text = "%d yards, par %d, condition %d%%" % [course.hole_yards_of(i), course.par_of(i),
+		var yards: int = course.hole_yards_of(i)
+		var plays: int = course.plays_like_of(i)
+		var plays_note := " (plays %d)" % plays if absi(plays - yards) >= 5 else ""
+		status_label.text = "%d yards%s, par %d, condition %d%%" % [yards, plays_note, course.par_of(i),
 			roundi(course.holes[i].get("condition", 100.0))]
 		var traits: Array = HoleTraits.traits_of(course, i)
 		if not traits.is_empty():
@@ -541,6 +556,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			_select_tool(k - KEY_1)
 		elif k == KEY_0:
 			_select_tool(TOOL_BUILD)
+		elif k == KEY_BRACKETRIGHT:
+			_select_tool(TOOL_RAISE)
+		elif k == KEY_BRACKETLEFT:
+			_select_tool(TOOL_LOWER)
+		elif k == KEY_BACKSLASH:
+			_select_tool(TOOL_LEVEL)
 		elif k == KEY_R:
 			build_facing = (build_facing + 1) % 4
 			_update_hover()
@@ -571,12 +592,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_LEFT:
 				painting = mb.pressed
 				erasing = false
+				level_height = -1
 				if mb.pressed:
 					_push_undo()
 					_apply_at_mouse()
 			MOUSE_BUTTON_RIGHT:
 				painting = mb.pressed
 				erasing = true
+				level_height = -1
 				if mb.pressed:
 					_push_undo()
 					_apply_at_mouse()
@@ -601,6 +624,42 @@ func _paint_paid(cell: Vector2i, t: int) -> void:
 			return
 		_update_money()
 	course.paint_cells(cells, t)
+
+
+## Raise, lower or level the ground under the brush, paying for the earthworks.
+## Raise and lower move one step per click (right click does the opposite);
+## level drags the ground to the height where the drag began.
+func _shape_ground(cell: Vector2i) -> void:
+	var cells: Array = course.cells_in_brush(cell, brush - 1)
+	var before: PackedByteArray = course.heights.duplicate()
+	var steps := 0
+	if current_tool == TOOL_LEVEL:
+		if level_height < 0:
+			level_height = course.vertex_height(cell)
+		steps = course.level_cells(cells, level_height)
+	else:
+		var up := (current_tool == TOOL_RAISE) != erasing
+		steps = course.raise_cells(cells, 1 if up else -1)
+		painting = false # one step per click
+	if steps == 0:
+		return
+	var touched_building := false
+	for b in course.buildings:
+		for c in Buildings.cells(b.type, b.cell, b.facing):
+			if not course.cell_level(c):
+				touched_building = true
+	var cost: int = 0 if sandbox else club.earth_cost(steps)
+	if touched_building or (cost > 0 and not club.try_spend(cost)):
+		course.heights = before
+		course.changed.emit()
+		if touched_building:
+			_log("[color=orange]Buildings need level ground: move them first.[/color]")
+		elif not warned_money:
+			_log("[color=orange]Not enough money for that earthwork ($%d).[/color]" % cost)
+			warned_money = true
+		painting = false
+		return
+	_update_money()
 
 
 func _place_building(cell: Vector2i) -> void:
@@ -669,12 +728,14 @@ func _update_hover() -> void:
 		objects.ghost = {}
 		objects.queue_redraw()
 	var cells: Array = []
-	var r := 0 if current_tool >= TOOL_TEE else brush - 1
+	var r := 0 if current_tool >= TOOL_TEE and current_tool < TOOL_RAISE else brush - 1
 	for dy in range(-r, r + 1):
 		for dx in range(-r, r + 1):
 			if dx * dx + dy * dy <= r * r + r and course.in_bounds(cell + Vector2i(dx, dy)):
 				cells.append(cell + Vector2i(dx, dy))
 	var col: Color = T.COLORS[current_tool] if current_tool < TOOL_TEE else Color.WHITE
+	if current_tool >= TOOL_RAISE:
+		col = Color(0.85, 0.7, 0.45)
 	overlay.set_hover(cells, col.lightened(0.4))
 
 
@@ -690,6 +751,8 @@ func _apply_at_mouse() -> void:
 			_remove_building_at(cell)
 		else:
 			_place_building(cell)
+	elif current_tool >= TOOL_RAISE:
+		_shape_ground(cell)
 	elif erasing:
 		_paint_paid(cell, T.ROUGH)
 	elif current_tool < TOOL_TEE:

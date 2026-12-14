@@ -171,6 +171,14 @@ func paint_cost(course, cells: Array, new_terrain: int) -> int:
 	return total
 
 
+## Earthworks: dollars per step of height moved at one grid vertex. GUESS
+const EARTH_COST_PER_STEP := 6
+
+
+func earth_cost(steps: int) -> int:
+	return steps * EARTH_COST_PER_STEP
+
+
 func can_afford(amount: int) -> bool:
 	return amount <= money
 
