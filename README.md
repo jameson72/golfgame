@@ -82,8 +82,8 @@ current hole on. The side panel turns into your swing panel.
 | Left click or drag on the course | Aim. The caddie picks a club to reach that spot |
 | W / S | Longer / shorter club (the putter is the shortest) |
 | C | Back to the caddie's suggested aim |
-| Hold Space, let go | Swing: the power bar fills while you hold; let go at the white mark for the distance you aimed at. Past full is an overswing (longer, wilder); keep holding and the bar starts again from empty |
-| Space again | Timing: tap as the needle crosses the green band. Early pulls left, late pushes right, the red ends are mishits. The needle keeps sweeping left to right until you tap |
+| Space, then Space again | Swing: the first tap starts the power bar, the second sets the power. Stop at the white mark for the distance you aimed at. Past full is an overswing (longer, wilder); the bar sweeps back down to empty and up again until you tap |
+| Space a third time | Timing: tap as the needle crosses the green band. Early pulls left, late pushes right, the red ends are mishits. The needle swings back and forth until you tap |
 | Esc | Stop playing |
 | Arrows, middle drag, wheel, Q / E | Camera as usual |
 

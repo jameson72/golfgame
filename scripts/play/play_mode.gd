@@ -1,6 +1,6 @@
 ## Play the course yourself as one of the pros. Pick a club, aim on the course,
-## then swing with the meter: hold Space to draw the club back, let go for
-## power, and tap Space again as the needle crosses the sweet spot. Play each
+## then swing with the meter: tap Space to start the power bar, tap again to set
+## the power, and tap a third time as the needle crosses the sweet spot. Play each
 ## hole out to the cup; strokes go on the scorecard.
 ## Draws the aiming preview (in world space) and owns the swing HUD.
 extends Node2D
@@ -36,6 +36,10 @@ var club := 0
 ## True once the player picks a club by hand; aiming then stops re-picking it.
 var club_locked := false
 var power := 0.0
+## +1 while the power bar fills, -1 while it sweeps back down.
+var power_dir := 1.0
+## +1 while the timing needle moves right, -1 while it moves left.
+var needle_dir := 1.0
 var needle := -1.0
 var shot_power := 0.0
 var needed := 0.0
@@ -176,7 +180,7 @@ func start(pro: Dictionary) -> void:
 	host.overlay.character = pro.character
 	hud.visible = true
 	host.side_panel.visible = false
-	host._log("\n[b]You're out with %s.[/b] Click to aim, hold Space to swing." % pro.name)
+	host._log("\n[b]You're out with %s.[/b] Click to aim, tap Space to swing." % pro.name)
 	_start_hole(0)
 
 
@@ -314,8 +318,6 @@ func handle_input(event: InputEvent) -> bool:
 		if k == KEY_SPACE or k == KEY_ENTER:
 			if event.pressed and not event.echo:
 				_on_swing_key()
-			elif not event.pressed and state == POWER:
-				_lock_power()
 			return true
 		if not event.pressed or event.echo:
 			return false
@@ -350,8 +352,11 @@ func _on_swing_key() -> void:
 		AIM:
 			state = POWER
 			power = 0.0
+			power_dir = 1.0
 			aiming_drag = false
 			_update_hud()
+		POWER:
+			_lock_power()
 		TIMING:
 			_strike(needle)
 		HOLE_DONE:
@@ -363,6 +368,7 @@ func _on_swing_key() -> void:
 func _lock_power() -> void:
 	shot_power = power
 	needle = -1.0
+	needle_dir = 1.0
 	state = TIMING
 	_update_hud()
 
@@ -372,17 +378,26 @@ func _process(delta: float) -> void:
 		return
 	match state:
 		POWER:
-			# Held past the end, the bar starts again from empty.
-			power += delta / POWER_TIME
-			if power > PlayerGolf.OVERSWING_MAX:
-				power = fmod(power, PlayerGolf.OVERSWING_MAX)
+			# The bar fills to the end, sweeps back down to empty, and up again,
+			# until Space stops it.
+			power += power_dir * delta / POWER_TIME
+			if power >= PlayerGolf.OVERSWING_MAX:
+				power = 2.0 * PlayerGolf.OVERSWING_MAX - power
+				power_dir = -1.0
+			elif power <= 0.0:
+				power = -power
+				power_dir = 1.0
 			meter.queue_redraw()
 		TIMING:
 			var stat: float = golf.pro.putting if club == PlayerGolf.PUTTER else golf.pro.accuracy
-			needle += 2.0 * delta / lerpf(NEEDLE_TIME_MIN, NEEDLE_TIME_MAX, stat)
-			# Past the right end the needle starts again from the left, until Space is tapped.
-			if needle > 1.0:
-				needle -= 2.0
+			needle += needle_dir * 2.0 * delta / lerpf(NEEDLE_TIME_MIN, NEEDLE_TIME_MAX, stat)
+			# The needle swings back and forth until Space is tapped.
+			if needle >= 1.0:
+				needle = 2.0 - needle
+				needle_dir = -1.0
+			elif needle <= -1.0:
+				needle = -2.0 - needle
+				needle_dir = 1.0
 			meter.queue_redraw()
 	if following and host.overlay.show_ball:
 		var cam: Camera2D = host.camera
@@ -538,11 +553,11 @@ func _update_hud() -> void:
 	info.text = s
 	match state:
 		AIM:
-			hint.text = "Click or drag on the course to aim.  W/S: change club.  C: caddie's aim.\nHold Space to swing, let go at the white mark for the distance you want."
+			hint.text = "Click or drag on the course to aim.  W/S: change club.  C: caddie's aim.\nTap Space to start the swing, tap again at the white mark for the distance you want."
 		POWER:
-			hint.text = "Let go of Space at the white mark. Past full is an overswing: longer but wilder. Keep holding and the bar starts again."
+			hint.text = "Tap Space at the white mark to set the power. Past full is an overswing: longer but wilder. The bar sweeps back down and up until you tap."
 		TIMING:
-			hint.text = "Tap Space as the needle crosses the green band. It keeps sweeping until you do."
+			hint.text = "Tap Space as the needle crosses the green band. It swings back and forth until you do."
 		BUSY:
 			hint.text = ""
 		HOLE_DONE:
