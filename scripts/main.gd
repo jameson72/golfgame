@@ -15,6 +15,7 @@ const HoleTraits = preload("res://scripts/sim/hole_traits.gd")
 const DayReport = preload("res://scripts/ui/day_report.gd")
 const PixelTheme = preload("res://scripts/ui/pixel_theme.gd")
 const Buildings = preload("res://scripts/sim/buildings.gd")
+const Goals = preload("res://scripts/sim/goals.gd")
 ## Toolbar icons, in tool order (terrains, then tee and cup).
 const TOOL_ICONS := [
 	preload("res://assets/ui/icon_rough.png"), preload("res://assets/ui/icon_fairway.png"),
@@ -77,6 +78,9 @@ var money_label: Label
 var fee_box: SpinBox
 var staff_boxes := {} # STAFF id -> SpinBox
 var dues_box: SpinBox
+## True while a sample course or save is being loaded, so goals aren't paid for it.
+var suppress_goals := false
+var goals_dialog: AcceptDialog
 var day_report: AcceptDialog
 
 
@@ -104,7 +108,10 @@ func _ready() -> void:
 	camera.make_current()
 	course.changed.connect(_on_course_changed)
 	_build_ui()
+	suppress_goals = true
 	course.build_sample_course()
+	Goals.mark_met_without_reward(club, course)
+	suppress_goals = false
 	_focus_hole(0, false)
 	_log("[b]Welcome![/b] Paint terrain, place tees and cups, then press [b]Play round[/b].")
 	_log("Q and E rotate the view.")
@@ -165,6 +172,8 @@ func _build_ui() -> void:
 	bar.add_child(VSeparator.new())
 	money_label = Label.new()
 	bar.add_child(money_label)
+	bar.add_child(VSeparator.new())
+	_add_button(bar, "Goals", _show_goals)
 
 	# Side panel.
 	var side_bg := PanelContainer.new()
@@ -386,6 +395,8 @@ func _on_course_changed() -> void:
 	averages.resize(course.hole_count())
 	averages.fill(null)
 	_refresh_panels()
+	if not suppress_goals and not busy:
+		_check_goals({})
 
 
 func _refresh_panels() -> void:
@@ -617,7 +628,7 @@ func _push_undo() -> void:
 	if busy:
 		return
 	warned_money = false
-	undo_stack.append({"course": course.to_dict(), "money": club.money})
+	undo_stack.append({"course": course.to_dict(), "money": club.money, "goals": club.goals_done.duplicate()})
 	if undo_stack.size() > UNDO_LIMIT:
 		undo_stack.pop_front()
 
@@ -627,7 +638,10 @@ func _undo() -> void:
 		return
 	var keep: int = course.current
 	var snap: Dictionary = undo_stack.pop_back()
+	club.goals_done = snap.get("goals", club.goals_done)
+	suppress_goals = true
 	course.from_dict(snap.course)
+	suppress_goals = false
 	club.money = snap.money # undoing an edit refunds it
 	_update_money()
 	course.current = mini(keep, course.hole_count() - 1)
@@ -697,10 +711,13 @@ func _on_sample(which: int = 0) -> void:
 	if busy:
 		return
 	_push_undo()
+	suppress_goals = true
 	if which == 1:
 		course.build_sample_nine()
 	else:
 		course.build_sample_course()
+	Goals.mark_met_without_reward(club, course)
+	suppress_goals = false
 	overlay.clear()
 	_focus_hole(0)
 
@@ -724,7 +741,9 @@ func _on_save() -> void:
 func _on_load() -> void:
 	if busy:
 		return
+	suppress_goals = true
 	var err := _load_game()
+	suppress_goals = false
 	if err == "":
 		# A loaded game has its own money and day, so earlier edits can't be undone.
 		undo_stack.clear()
@@ -803,6 +822,8 @@ func _on_run_week() -> void:
 		reports.append(club.simulate_day(course, rng))
 	busy = false
 	undo_stack.clear()
+	for r in reports:
+		_check_goals(r)
 	_update_money()
 	_refresh_panels()
 	var profit := 0
@@ -811,6 +832,42 @@ func _on_run_week() -> void:
 	_log("\n[b]Week to day %d[/b]: profit %s, reputation %.1f stars." % [
 		reports[-1].day, DayReport.money_text(profit), club.reputation])
 	day_report.show_week(reports, course)
+
+
+## Pays for any goals just reached, logs them, and returns them.
+func _check_goals(last_report: Dictionary) -> Array:
+	if sandbox:
+		return [] # free building doesn't count towards goals
+	var done: Array = Goals.update(club, course, last_report)
+	for g in done:
+		_log("[color=gold]Goal reached: %s. Reward $%s.[/color]" % [g.text, DayReport._money(g.reward)])
+	if not done.is_empty():
+		_update_money()
+	return done
+
+
+func _show_goals() -> void:
+	if goals_dialog == null:
+		goals_dialog = AcceptDialog.new()
+		goals_dialog.title = "Goals"
+		goals_dialog.ok_button_text = "Close"
+		var t := RichTextLabel.new()
+		t.bbcode_enabled = true
+		t.custom_minimum_size = Vector2(460, 330)
+		t.name = "Text"
+		goals_dialog.add_child(t)
+		day_report.get_parent().add_child(goals_dialog)
+	var s := "Reach goals for cash rewards. The next ones to aim for are in white.\n\n"
+	var next: Array = Goals.next_goals(club, 3)
+	for g in Goals.GOALS:
+		if club.goals_done.has(g.id):
+			s += "[color=gray][s]%s[/s]  done[/color]\n" % g.text
+		elif next.has(g):
+			s += "[b]%s[/b]  [color=gold]$%s[/color]\n" % [g.text, DayReport._money(g.reward)]
+		else:
+			s += "[color=gray]%s  $%s[/color]\n" % [g.text, DayReport._money(g.reward)]
+	(goals_dialog.get_node("Text") as RichTextLabel).text = s
+	goals_dialog.popup_centered()
 
 
 func _skip_day_replay() -> void:
@@ -827,6 +884,7 @@ func _on_day_replay_done() -> void:
 	day_controls.visible = false
 	_update_money()
 	_refresh_panels()
+	report.goals = _check_goals(report)
 	_log("Day %d over: profit %s$%d, reputation %.1f stars." % [
 		report.day, "+" if report.profit >= 0 else "-", absi(report.profit), report.reputation])
 	day_report.show_report(report)

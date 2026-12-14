@@ -148,6 +148,8 @@ var history: Array = []
 var membership_dues := 0
 ## Members: golfer dicts from GolferTypes.make_golfer, kept between days.
 var members: Array = []
+## Ids of goals reached (see goals.gd).
+var goals_done: Array = []
 ## Staff on the payroll, by STAFF id.
 var staff := {"greenskeeper": 1, "marshal": 0}
 
@@ -628,6 +630,7 @@ func to_dict() -> Dictionary:
 		"version": SAVE_VERSION, "money": money, "green_fee_per_hole": green_fee_per_hole,
 		"reputation": reputation, "day": day, "staff": staff.duplicate(),
 		"membership_dues": membership_dues, "members": members.duplicate(true),
+		"goals_done": goals_done.duplicate(),
 	}
 
 
@@ -645,6 +648,11 @@ func from_dict(d: Dictionary) -> String:
 	if saved_staff is Dictionary:
 		for id in STAFF:
 			set_staff(id, int(saved_staff.get(id, 0)))
+	goals_done = []
+	var saved_goals = d.get("goals_done", [])
+	if saved_goals is Array:
+		for id in saved_goals:
+			goals_done.append(str(id))
 	membership_dues = maxi(0, int(d.get("membership_dues", 0)))
 	members = []
 	var saved_members = d.get("members", [])

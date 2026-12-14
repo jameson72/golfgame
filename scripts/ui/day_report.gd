@@ -82,6 +82,8 @@ func show_report(r: Dictionary) -> void:
 			s += "\n"
 		s += "\n"
 
+	for g in r.get("goals", []):
+		s += "[color=gold]Goal reached: %s. Reward $%s.[/color]\n\n" % [g.text, _money(g.reward)]
 	var tip := tip_for(r)
 	if tip != "":
 		s += "[color=khaki]Tip: %s[/color]\n\n" % tip

@@ -44,6 +44,9 @@ and upkeep, makes golfers a bit happier, and most earn money per golfer. Restroo
 every 6 holes; a 6+ hole course with no restrooms, or a 9+ hole course with nowhere to eat, gets complaints.
 Balls stop against buildings the way they do against trees.
 
+**Goals** (top bar) lists twelve things to aim for, from finishing a first hole to an 18-hole, 4-star club, each
+with a cash reward (`scripts/sim/goals.gd`). Loading a sample course or building in Sandbox doesn't earn them.
+
 **Sample** offers a 3-hole starter course and a 9-hole showcase course (island green, dogleg, reachable par 5 and
 more). The day report ends with a tip when something needs attention.
 

@@ -32,6 +32,7 @@ func _initialize() -> void:
 	_run("pace of play: busy days mean longer tee waits", _test_pace)
 	_run("staff: condition wears, greenskeepers restore, marshals speed up", _test_staff)
 	_run("memberships: join, pay dues, play free, cancel, save", _test_members)
+	_run("goals: rewards once, samples don't pay, saved", _test_goals)
 	print("== %d passed, %d failed ==" % [_passed, _failed])
 	if _failed > 0:
 		print("Failed: " + ", ".join(PackedStringArray(_failed_names)))
@@ -472,4 +473,39 @@ func _test_members() -> bool:
 
 func playable(c) -> int:
 	return Club.new().playable_holes(c).size()
+
+
+func _test_goals() -> bool:
+	var Goals = load("res://scripts/sim/goals.gd")
+	var c = CourseData.new()
+	c.clear()
+	var club = Club.new()
+	_expect(Goals.update(club, c, {}).is_empty(), "empty course meets no goals")
+	c.holes[0].tee = Vector2i(10, 10)
+	c.holes[0].cup = Vector2i(20, 10)
+	c._paint_disc(Vector2(20.5, 10.5), 2.0, T.GREEN)
+	var before: int = club.money
+	var done: Array = Goals.update(club, c, {})
+	_expect_eq(done.size(), 1, "first hole goal")
+	_expect_eq(club.money - before, Goals.GOALS[0].reward, "reward paid")
+	_expect(Goals.update(club, c, {}).is_empty(), "paid only once")
+	var r: Dictionary = club.simulate_day(c, _rng(3))
+	var ids: Array = []
+	for g in Goals.update(club, c, r):
+		ids.append(g.id)
+	_expect(ids.has("open_day"), "open for a day goal")
+
+	# A loaded sample course is marked without paying.
+	var nine = CourseData.new()
+	nine.build_sample_nine()
+	var fresh = Club.new()
+	Goals.mark_met_without_reward(fresh, nine)
+	_expect(fresh.goals_done.has("nine_holes") and fresh.goals_done.has("island_green"), "sample goals marked")
+	_expect_eq(fresh.money, Club.START_MONEY, "no money for a sample")
+	_expect(not fresh.goals_done.has("open_day"), "play goals still open")
+
+	var b = Club.new()
+	b.from_dict(JSON.parse_string(JSON.stringify(club.to_dict())))
+	_expect_eq(b.goals_done, club.goals_done, "goals saved")
+	return true
 
