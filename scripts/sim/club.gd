@@ -155,6 +155,9 @@ var goals_done: Array = []
 var goals_backfill := false
 ## Staff on the payroll, by STAFF id.
 var staff := {"greenskeeper": 1, "marshal": 0}
+## Scales the day's arrivals (career mode: a rival club drawing golfers away).
+## Not saved: the career sets it.
+var arrival_mult := 1.0
 
 
 # --- Building and upkeep -----------------------------------------------------
@@ -295,7 +298,7 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 	var hole_scale := lerpf(ARRIVAL_HOLES_MIN, ARRIVAL_HOLES_MAX, minf(n_holes, 18) / 18.0)
 	var rep_scale := ARRIVAL_REP_BASE + ARRIVAL_REP_PER_STAR * reputation
 	var wobble := rng.randf_range(1.0 - ARRIVAL_WOBBLE, 1.0 + ARRIVAL_WOBBLE)
-	var arrivals := maxi(1, roundi(BASE_ARRIVALS * rep_scale * hole_scale * wobble))
+	var arrivals := maxi(1, roundi(BASE_ARRIVALS * rep_scale * hole_scale * wobble * arrival_mult))
 	var price := green_fee_per_hole * n_holes
 	var players: Array = []
 	# Members who fancy a round today come first; they pay no green fee.

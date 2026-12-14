@@ -45,12 +45,13 @@ Average row of the scorecard. **Save** and **Load** use one slot for the course 
 
 ## Running the club
 The top bar shows your money, reputation (stars) and the day. Painting terrain costs money (see `BUILD_COST` in
-`scripts/sim/club.gd`); tick **Sandbox** to build for free. Set the green fee per hole and press **Open for a day**:
+`scripts/sim/club.gd`); tick **Sandbox** to build for free. Set the green fee per hole and start the clock (**x1**, **x2** or **x3** in the side panel; **Pause** or Tab stops it):
 golfers of five types arrive (more with more stars and more holes), skip the course if it's too pricey for them,
-play every playable hole, and pay. The end-of-day report shows income, upkeep, profit, a rating per hole, what
-golfers said and how happy each one was. Happiness moves your reputation a little each day. Ctrl+Z refunds an edit.
-While the day runs you watch every golfer play (1x, 3x, 10x, or skip to the report). **Run a week** plays seven
-days at once without the replay and shows a weekly summary.
+play every playable hole, and pay. Days roll over on their own; **Report** shows the last day's income, upkeep, profit, a rating per hole,
+what golfers said and how happy each one was. Happiness moves your reputation a little each day. Ctrl+Z refunds an edit.
+You watch every golfer and staff member out on the course as it happens, and you can keep building while time
+runs (changes count from the next day). The day's takings land in the bank when it ends. When you play a hole
+yourself (P) the day keeps going around you at walking pace.
 
 Buildings (`scripts/sim/buildings.gd`): clubhouse, pro shop, snack stand, restrooms and cart barn. Each costs money
 and upkeep, makes golfers a bit happier, and most earn money per golfer. Restrooms and snack stands are wanted about
