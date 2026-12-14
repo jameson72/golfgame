@@ -6,8 +6,8 @@ extends RefCounted
 const T = preload("res://scripts/sim/terrain.gd")
 
 const MAX_STROKES := 10 # golfer picks up after this many
-const TEE_CARRY := 25.0 # tiles (250 yds) with a driver
-const FAIRWAY_CARRY := 22.0 # tiles (220 yds) longest club off the deck
+const TEE_CARRY := 26.0 # tiles (260 yds) with a driver, for an expert
+const FAIRWAY_CARRY := 21.0 # tiles (210 yds) longest club off the deck, for an expert
 
 ## 0 = beginner, 1 = expert.
 var skill := 0.5
@@ -75,7 +75,7 @@ func _putt(course, pos: Vector2, cup: Vector2, lie: int, rng: RandomNumberGenera
 func _full_shot(course, pos: Vector2, cup: Vector2, lie: int, on_tee: bool, rng: RandomNumberGenerator) -> Dictionary:
 	var lie_spread: float = 1.0 if on_tee else T.LIE_SPREAD[lie]
 	var max_carry: float = TEE_CARRY if on_tee else FAIRWAY_CARRY * T.LIE_DISTANCE[lie]
-	max_carry *= lerpf(0.85, 1.05, skill)
+	max_carry *= lerpf(0.8, 1.0, skill) # beginners hit about 20% shorter
 	var spread_deg := lerpf(8.0, 2.5, skill) * lie_spread
 	var dist_sd := lerpf(0.10, 0.035, skill) * lie_spread
 

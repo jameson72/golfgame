@@ -33,6 +33,9 @@ var skill := 0.5
 
 ## Last animated golfer's score per hole, and average from the last batch (null = none).
 var last_scores: Array = []
+## Snapshots of the course (to_dict) taken before each edit, newest last.
+var undo_stack: Array = []
+const UNDO_LIMIT := 40
 var averages: Array = []
 
 var tool_buttons: Array = []
@@ -166,7 +169,7 @@ func _build_ui() -> void:
 	side.add_child(log_label)
 
 	var help := Label.new()
-	help.text = "Keys 1-9: tools   Left drag: paint / place\nRight drag: erase   Middle drag or WASD: pan\nWheel: zoom   Q / E: rotate   Space: play hole"
+	help.text = "Keys 1-9: tools   Left drag: paint / place\nRight drag: erase   Middle drag or WASD: pan\nWheel: zoom   Q / E: rotate   Ctrl+Z: undo\nSpace: play hole"
 	help.add_theme_font_size_override("font_size", 11)
 	help.modulate = Color(1, 1, 1, 0.7)
 	side.add_child(help)
@@ -270,7 +273,7 @@ func _focus_hole(i: int, smooth: bool = true) -> void:
 		target = (a + b) * 0.5
 		# Fit the hole, with a margin, into the part of the screen the panels leave free.
 		var extent := (a - b).abs() + Vector2(160, 140)
-		zoom = clampf(minf(VIEW_FREE.size.x / extent.x, VIEW_FREE.size.y / extent.y), 0.7, 2.5)
+		zoom = clampf(minf(VIEW_FREE.size.x / extent.x, VIEW_FREE.size.y / extent.y), 0.7, 2.0)
 	else:
 		target = view.map_center_screen()
 	# Offset so the hole sits in the middle of the free area, not under the side panel.
@@ -298,6 +301,7 @@ func _change_hole(dir: int) -> void:
 func _on_add_hole() -> void:
 	if busy:
 		return
+	_push_undo()
 	if course.hole_count() >= CourseData.MAX_HOLES:
 		_log("[color=orange]A course can have at most %d holes.[/color]" % CourseData.MAX_HOLES)
 		return
@@ -309,6 +313,7 @@ func _on_add_hole() -> void:
 func _on_remove_hole() -> void:
 	if busy:
 		return
+	_push_undo()
 	course.remove_current_hole()
 	overlay.clear()
 
@@ -332,7 +337,9 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k: int = event.keycode
-		if k >= KEY_1 and k <= KEY_9:
+		if k == KEY_Z and event.ctrl_pressed:
+			_undo()
+		elif k >= KEY_1 and k <= KEY_9:
 			_select_tool(k - KEY_1)
 		elif k == KEY_SPACE:
 			_on_play_hole()
@@ -357,11 +364,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				painting = mb.pressed
 				erasing = false
 				if mb.pressed:
+					_push_undo()
 					_apply_at_mouse()
 			MOUSE_BUTTON_RIGHT:
 				painting = mb.pressed
 				erasing = true
 				if mb.pressed:
+					_push_undo()
 					_apply_at_mouse()
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
@@ -370,6 +379,24 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif painting:
 			_apply_at_mouse()
 		_update_hover()
+
+
+func _push_undo() -> void:
+	if busy:
+		return
+	undo_stack.append(course.to_dict())
+	if undo_stack.size() > UNDO_LIMIT:
+		undo_stack.pop_front()
+
+
+func _undo() -> void:
+	if busy or undo_stack.is_empty():
+		return
+	var keep: int = course.current
+	course.from_dict(undo_stack.pop_back())
+	course.current = mini(keep, course.hole_count() - 1)
+	overlay.clear()
+	_refresh_panels()
 
 
 ## Outline the cells the brush (or tee/cup tool) would change.
@@ -412,6 +439,7 @@ func _apply_at_mouse() -> void:
 func _on_sample() -> void:
 	if busy:
 		return
+	_push_undo()
 	course.build_sample_course()
 	overlay.clear()
 	_focus_hole(0)
@@ -420,6 +448,7 @@ func _on_sample() -> void:
 func _on_clear() -> void:
 	if busy:
 		return
+	_push_undo()
 	course.clear()
 	overlay.clear()
 
@@ -435,8 +464,10 @@ func _on_save() -> void:
 func _on_load() -> void:
 	if busy:
 		return
+	var before: Dictionary = course.to_dict()
 	var err: String = course.load_from(SAVE_PATH)
 	if err == "":
+		undo_stack.append(before)
 		overlay.clear()
 		_log("Course loaded (%d holes)." % course.hole_count())
 		_focus_hole(0)
