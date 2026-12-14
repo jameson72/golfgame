@@ -743,6 +743,9 @@ func _on_load() -> void:
 		return
 	suppress_goals = true
 	var err := _load_game()
+	if err == "" and club.goals_backfill:
+		Goals.mark_met_without_reward(club, course, false)
+		club.goals_backfill = false
 	suppress_goals = false
 	if err == "":
 		# A loaded game has its own money and day, so earlier edits can't be undone.
@@ -837,7 +840,9 @@ func _on_run_week() -> void:
 ## Pays for any goals just reached, logs them, and returns them.
 func _check_goals(last_report: Dictionary) -> Array:
 	if sandbox:
-		return [] # free building doesn't count towards goals
+		# Free building doesn't earn course goals: mark them as met without paying.
+		Goals.mark_met_without_reward(club, course)
+		return []
 	var done: Array = Goals.update(club, course, last_report)
 	for g in done:
 		_log("[color=gold]Goal reached: %s. Reward $%s.[/color]" % [g.text, DayReport._money(g.reward)])

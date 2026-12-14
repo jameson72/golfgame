@@ -150,6 +150,9 @@ var membership_dues := 0
 var members: Array = []
 ## Ids of goals reached (see goals.gd).
 var goals_done: Array = []
+## Set by from_dict when the save predates goals, so the game can mark goals
+## already met without paying for them.
+var goals_backfill := false
 ## Staff on the payroll, by STAFF id.
 var staff := {"greenskeeper": 1, "marshal": 0}
 
@@ -262,16 +265,23 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 		report.turned_away_by_type[id] = 0
 
 	var open := playable_holes(course)
+	var feed := {}
+	# Members who no longer think the dues are worth it (or whose course is
+	# closed) may cancel. Dues are paid by whoever is still a member this morning.
+	_review_members(open.size(), report, feed, rng)
+	var dues_today := roundi(float(membership_dues) * members.size() / 7.0)
+	report.dues = dues_today
 	if open.is_empty():
 		# Closed: no golfers, but the grass still needs mowing.
 		report.closed = true
 		report.reason = "No playable holes. Every hole needs a tee and a cup on a green."
+		report.members = members.size()
+		report.feed = top_feed(feed, FEED_SIZE)
 		update_condition(course, {})
-		_finish_day(report, 0, upkeep)
+		_finish_day(report, dues_today, upkeep)
 		return report
 
 	var n_holes := open.size()
-	var feed := {}
 
 	# 1. Arrivals.
 	var hole_scale := lerpf(ARRIVAL_HOLES_MIN, ARRIVAL_HOLES_MAX, minf(n_holes, 18) / 18.0)
@@ -285,6 +295,7 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 		if rng.randf() < MEMBER_PLAY_CHANCE:
 			var g: Dictionary = m.duplicate()
 			g.member = true
+			g.member_ref = m
 			g.price_ratio = 0.0
 			report.by_type[g.type] += 1
 			players.append(g)
@@ -448,10 +459,8 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 
 	# 5. Money and reputation.
 	var paying := players.size() - int(report.members_played)
-	var dues_today := roundi(float(membership_dues) * members.size() / 7.0)
 	var income: int = price * paying + int(facilities.spend) * players.size() + dues_today
 	report.fees = price * paying
-	report.dues = dues_today
 	report.members = members.size()
 	report.shop_income = facilities.spend * players.size()
 	if players.size() > 0:
@@ -550,7 +559,8 @@ static func scenery_of(course, i: int) -> float:
 		if sc <= 0.0:
 			continue
 		var p := Vector2(bld.cell) + Vector2(0.5, 0.5)
-		if p.distance_to(Geometry2D.get_closest_point_to_segment(p, a, b)) <= r + 1.0:
+		var d := p.distance_to(Geometry2D.get_closest_point_to_segment(p, a, b))
+		if d <= r + 1.0 and d >= SCENERY_IN_PLAY:
 			extra += sc
 	return clampf((pretty + extra) / near / SCENERY_FULL, 0.0, 1.0)
 
@@ -560,13 +570,23 @@ static func max_dues(g: Dictionary, n_holes: int) -> float:
 	return g.budget * n_holes / 18.0 * MEMBER_PLAY_CHANCE * 7.0 * DUES_DISCOUNT
 
 
+## Each morning: a member who thinks the dues are no longer worth it for this
+## course (fewer holes, higher dues, or closed) cancels, half the time. GUESS
+func _review_members(n_holes: int, report: Dictionary, feed: Dictionary, rng: RandomNumberGenerator) -> void:
+	for i in range(members.size() - 1, -1, -1):
+		if membership_dues > max_dues(members[i], n_holes) and rng.randf() < 0.5:
+			members.remove_at(i)
+			report.quit += 1
+			_add(feed, "The dues aren't worth it any more. I'm out.")
+
+
 ## After a round: a happy visitor may join, an unhappy member may cancel.
 func _membership_update(g: Dictionary, sat: float, n_holes: int, _open: int, report: Dictionary,
 		feed: Dictionary, rng: RandomNumberGenerator) -> void:
 	if g.get("member", false):
 		if sat < MEMBER_QUIT_SAT and rng.randf() < MEMBER_QUIT_CHANCE:
 			for i in members.size():
-				if members[i].name == g.name:
+				if is_same(members[i], g.get("member_ref")):
 					members.remove_at(i)
 					report.quit += 1
 					_add(feed, "I'm cancelling my membership.")
@@ -658,6 +678,7 @@ func from_dict(d: Dictionary) -> String:
 		for id in STAFF:
 			set_staff(id, int(saved_staff.get(id, 0)))
 	goals_done = []
+	goals_backfill = not d.has("goals_done")
 	var saved_goals = d.get("goals_done", [])
 	if saved_goals is Array:
 		for id in saved_goals:

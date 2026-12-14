@@ -21,7 +21,13 @@ func show_report(r: Dictionary) -> void:
 	title = "End of day %d" % r.day
 	var s := ""
 	if r.closed:
-		s += "[b]The course was closed.[/b]\n%s\n\n" % r.reason
+		s += "[b]The course was closed.[/b]\n%s\n" % r.reason
+		if r.get("members", 0) > 0 or r.get("quit", 0) > 0:
+			s += "Members: %d" % r.members
+			if r.quit > 0:
+				s += ", [color=salmon]%d cancelled[/color]" % r.quit
+			s += "\n"
+		s += "\n"
 	else:
 		s += "[b]%d golfers played[/b]" % r.visitors
 		if r.turned_away > 0:
@@ -210,7 +216,7 @@ static func tip_for(r: Dictionary) -> String:
 		return "the course is getting worn. Hire another greenskeeper."
 	if r.get("avg_wait_per_hole", 0.0) >= 3.3:
 		return "golfers are queuing on tees. A marshal or a cart barn would speed things up."
-	if r.turned_away > r.visitors:
+	if r.turned_away > r.visitors - r.get("members_played", 0):
 		return "more golfers left at the price than played. Try a lower fee."
 	if r.avg_satisfaction >= 75.0 and r.turned_away == 0 and r.visitors > 0:
 		return "everyone is happy and nobody balked at the price. You could charge more."

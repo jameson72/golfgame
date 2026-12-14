@@ -469,6 +469,28 @@ func _test_members() -> bool:
 	for d in 3:
 		quit += grumpy.simulate_day(worn, rng).quit
 	_expect(quit > 0, "members cancel on a worn course")
+
+	# Raising the dues far past what members would pay drives them out.
+	var greedy = Club.new()
+	for i in 20:
+		greedy.members.append({"name": "Member %d" % i, "type": "weekend_duffer", "skill": 0.5,
+			"budget": 110, "temperament": 0.9})
+	greedy.membership_dues = 1000
+	var gc = _sample()
+	rng = _rng(8)
+	for d in 7:
+		greedy.simulate_day(gc, rng)
+	_expect(greedy.members.size() < 3, "members leave when dues are hiked (%d left)" % greedy.members.size())
+
+	# A closed day still charges dues, and the members notice.
+	var shut = Club.new()
+	shut.membership_dues = 70
+	shut.members = [{"name": "A", "type": "retired_regular", "skill": 0.5, "budget": 9999, "temperament": 0.5}]
+	var empty = _sample()
+	empty.clear()
+	var rc: Dictionary = shut.simulate_day(empty, _rng(1))
+	_expect(rc.closed, "closed")
+	_expect(rc.dues + rc.quit * 10 > 0, "dues charged or the member left")
 	return true
 
 
@@ -508,6 +530,25 @@ func _test_goals() -> bool:
 	var b = Club.new()
 	b.from_dict(JSON.parse_string(JSON.stringify(club.to_dict())))
 	_expect_eq(b.goals_done, club.goals_done, "goals saved")
+	_expect(not b.goals_backfill, "new saves need no backfill")
+
+	# An old save (no goals) gets its met goals marked, not paid.
+	var old = Club.new()
+	old.from_dict({"version": 2, "money": 80000, "reputation": 4.2, "day": 30})
+	_expect(old.goals_backfill, "old save flagged")
+	Goals.mark_met_without_reward(old, _sample(), false)
+	_expect(Goals.update(old, _sample(), {}).is_empty(), "nothing paid after backfill")
+	_expect(old.goals_done.has("four_stars") and old.goals_done.has("rich"), "club goals marked")
+
+	# A closed day doesn't count as opening.
+	var shut = Club.new()
+	var empty = CourseData.new()
+	empty.clear()
+	var rc: Dictionary = shut.simulate_day(empty, _rng(2))
+	var got: Array = []
+	for g in Goals.update(shut, empty, rc):
+		got.append(g.id)
+	_expect(not got.has("open_day"), "closed day is not an open day")
 	return true
 
 
@@ -515,8 +556,8 @@ func _test_decor() -> bool:
 	var B = load("res://scripts/sim/buildings.gd")
 	var c = _sample()
 	var before: float = Club.scenery_of(c, 0)
-	_expect(c.add_building("fountain", Vector2i(8, 36), 0), "fountain placed")
-	_expect(c.add_building("flower_bed", Vector2i(10, 36), 0), "flower bed placed")
+	_expect(c.add_building("fountain", Vector2i(7, 35), 0), "fountain placed")
+	_expect(c.add_building("flower_bed", Vector2i(9, 35), 0), "flower bed placed")
 	_expect(Club.scenery_of(c, 0) > before, "decor raises scenery")
 	var far: float = Club.scenery_of(c, 2)
 	var c2 = _sample()

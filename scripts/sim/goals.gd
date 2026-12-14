@@ -29,7 +29,7 @@ static func check(id: String, club, course, last_report: Dictionary) -> bool:
 		"first_hole":
 			return playable.size() >= 1
 		"open_day":
-			return club.day > 1
+			return not last_report.is_empty() and not last_report.closed
 		"profit_day":
 			return not last_report.is_empty() and not last_report.closed and last_report.profit > 0
 		"two_stars":
@@ -72,12 +72,23 @@ static func update(club, course, last_report: Dictionary) -> Array:
 	return done
 
 
-## Marks goals the course already meets as done, with no reward. Used when a
-## ready-made sample course is loaded, so it can't be cashed in.
-static func mark_met_without_reward(club, course) -> void:
+## Goals about the course itself (what is built), as opposed to how the club does.
+const COURSE_GOALS := ["first_hole", "six_holes", "island_green", "nine_holes", "eighteen"]
+
+
+## Marks goals already met as done, with no reward, so they can't be cashed in:
+## course goals after loading a sample or building in Sandbox; every goal
+## (course_only = false) after loading a save from before goals existed.
+static func mark_met_without_reward(club, course, course_only: bool = true) -> void:
 	for g in GOALS:
-		if not club.goals_done.has(g.id) and g.id in ["first_hole", "six_holes", "island_green", "nine_holes", "eighteen"] \
-				and check(g.id, club, course, {}):
+		if club.goals_done.has(g.id):
+			continue
+		if course_only and not COURSE_GOALS.has(g.id):
+			continue
+		var met := check(g.id, club, course, {})
+		if g.id == "open_day" and not course_only:
+			met = club.day > 1
+		if met:
 			club.goals_done.append(g.id)
 
 
