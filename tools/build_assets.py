@@ -108,8 +108,8 @@ def copy_buildings(design, repo):
 
 
 def copy_extra_golfers(design, repo):
-    """Golfers b, c and d: 8-direction idles, 4-diagonal walks, and swing/putt strips where they exist."""
-    for g in ["golfer_b", "golfer_c", "golfer_d"]:
+    """Golfers b, c and d plus staff (greenskeeper, marshal): 8-direction idles, 4-diagonal walks, and swing/putt strips where they exist."""
+    for g in ["golfer_b", "golfer_c", "golfer_d", "greenskeeper", "marshal"]:
         out = os.path.join(repo, "assets", "characters", g)
         os.makedirs(out, exist_ok=True)
         names = ["idle_%s.png" % d for d in GOLFER_DIRS] + ["walk_%s_strip.png" % d for d in DIAGONALS]

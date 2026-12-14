@@ -74,6 +74,7 @@ var skill_label: Label
 var scorecard: PanelContainer
 var money_label: Label
 var fee_box: SpinBox
+var staff_boxes := {} # STAFF id -> SpinBox
 var day_report: AcceptDialog
 
 
@@ -233,6 +234,28 @@ func _build_ui() -> void:
 	for sp in [1, 3, 10]:
 		_add_button(day_controls, "%dx" % sp, func() -> void: crowd.speed = sp)
 	_add_button(day_controls, "Skip to report", _skip_day_replay)
+	for id in Club.STAFF:
+		var info: Dictionary = Club.STAFF[id]
+		var staff_row := HBoxContainer.new()
+		side.add_child(staff_row)
+		var lbl := Label.new()
+		lbl.text = info.label
+		lbl.custom_minimum_size.x = 125
+		lbl.tooltip_text = "%s: %s $%d a day each, paid with the upkeep." % [info.label, info.blurb, info.wage]
+		lbl.mouse_filter = Control.MOUSE_FILTER_STOP
+		staff_row.add_child(lbl)
+		var box := SpinBox.new()
+		box.min_value = 0
+		box.max_value = Club.MAX_STAFF
+		box.value = club.staff.get(id, 0)
+		box.tooltip_text = lbl.tooltip_text
+		box.focus_mode = Control.FOCUS_NONE
+		box.get_line_edit().focus_mode = Control.FOCUS_NONE
+		box.value_changed.connect(func(v: float) -> void:
+			club.set_staff(id, int(v))
+			_update_money())
+		staff_row.add_child(box)
+		staff_boxes[id] = box
 	var sandbox_box := CheckBox.new()
 	sandbox_box.text = "Sandbox (free building)"
 	sandbox_box.focus_mode = Control.FOCUS_NONE
@@ -333,7 +356,8 @@ func _refresh_panels() -> void:
 	if not course.hole_ready(i):
 		status_label.text = "Place a tee (8) and a cup (9) for this hole."
 	else:
-		status_label.text = "%d yards, par %d" % [course.hole_yards_of(i), course.par_of(i)]
+		status_label.text = "%d yards, par %d, condition %d%%" % [course.hole_yards_of(i), course.par_of(i),
+			roundi(course.holes[i].get("condition", 100.0))]
 		if problem != "":
 			status_label.text += "\nThe " + problem + "."
 	var yards: Array = []
@@ -681,12 +705,14 @@ func _load_game() -> String:
 		return "save file is not valid JSON"
 	if not parsed.has("course"):
 		return course.from_dict(parsed)
-	if parsed.has("club") and int(parsed.club.get("version", 0)) != Club.SAVE_VERSION:
+	if parsed.has("club") and (int(parsed.club.get("version", 0)) < 1 or int(parsed.club.get("version", 0)) > Club.SAVE_VERSION):
 		return "unknown club save version"
 	var err: String = course.from_dict(parsed.course)
 	if err == "" and parsed.has("club"):
 		err = club.from_dict(parsed.club)
 		fee_box.set_value_no_signal(club.green_fee_per_hole)
+		for id in staff_boxes:
+			staff_boxes[id].set_value_no_signal(club.staff.get(id, 0))
 	_update_money()
 	return err
 

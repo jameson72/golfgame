@@ -23,6 +23,9 @@ const FAIRWAY_CARRY := 21.0 # tiles (210 yds) longest club off the deck, for an 
 
 ## 0 = beginner, 1 = expert.
 var skill := 0.5
+## How well kept the hole being played is, 0 to 1 (read from the hole in play()).
+## Worn, bumpy greens make putts harder. GUESS
+var condition := 1.0
 
 
 ## Returns {strokes, par, holed, shots: Array[Dictionary]}.
@@ -33,6 +36,8 @@ func play(course, rng: RandomNumberGenerator) -> Dictionary:
 	var strokes := 0
 	var shots: Array = []
 	var holed := false
+	condition = clampf(float(course.holes[course.current].get("condition", 100.0)) / 100.0, 0.0, 1.0) \
+		if course.current < course.holes.size() else 1.0
 
 	while strokes < MAX_STROKES:
 		var on_tee := shots.is_empty()
@@ -60,7 +65,7 @@ func play(course, rng: RandomNumberGenerator) -> Dictionary:
 func _putt(course, pos: Vector2, cup: Vector2, lie: int, rng: RandomNumberGenerator) -> Dictionary:
 	var d_ft: float = pos.distance_to(cup) * course.YARDS_PER_TILE * 3.0
 	var p := 1.0 / (1.0 + pow(d_ft / 9.0, 2.0))
-	p = clampf(p * lerpf(PUTT_SKILL_MIN, PUTT_SKILL_MAX, skill), 0.0, 0.99)
+	p = clampf(p * lerpf(PUTT_SKILL_MIN, PUTT_SKILL_MAX, skill) * lerpf(0.75, 1.0, condition), 0.0, 0.99)
 	if d_ft < 1.0:
 		p = 1.0
 	var shot := {
@@ -72,7 +77,7 @@ func _putt(course, pos: Vector2, cup: Vector2, lie: int, rng: RandomNumberGenera
 		shot.holed = true
 		shot.outcome = "Holed"
 		return shot
-	var miss_ft := maxf(0.8, d_ft * rng.randf_range(0.03, 0.12) * lerpf(1.4, 0.8, skill)) # GUESS
+	var miss_ft := maxf(0.8, d_ft * rng.randf_range(0.03, 0.12) * lerpf(1.4, 0.8, skill) * lerpf(1.5, 1.0, condition)) # GUESS
 	var line := (cup - pos).normalized()
 	var past := 1.0 if rng.randf() < 0.6 else -1.0
 	var rest := cup + line.rotated(rng.randf_range(-0.6, 0.6)) * past * (miss_ft / 30.0)

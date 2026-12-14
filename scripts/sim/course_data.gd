@@ -9,14 +9,16 @@ const W := 64
 const H := 44
 const YARDS_PER_TILE := 10.0 # GUESS: one tile is 10 yards
 const MAX_HOLES := 18
-const SAVE_VERSION := 2 # 2 added buildings; version 1 saves still load
+const SAVE_VERSION := 3 # 2 added buildings, 3 hole condition; older saves still load
 const Buildings = preload("res://scripts/sim/buildings.gd")
 
 ## Emitted whenever terrain or holes change, so views can redraw.
 signal changed
 
 var tiles := PackedByteArray()
-## Each hole is {"tee": Vector2i, "cup": Vector2i}; (-1, -1) means not placed yet.
+## Each hole is {"tee": Vector2i, "cup": Vector2i, "condition": float}; (-1, -1) means
+## not placed yet. condition (0-100) is how well kept the hole is: play wears it
+## down and greenskeepers restore it (see club.gd).
 var holes: Array = []
 ## Club buildings: {"type": id, "cell": Vector2i top-left of the footprint, "facing": 0-3}.
 var buildings: Array = []
@@ -52,7 +54,7 @@ func _hole() -> Dictionary:
 
 
 static func _empty_hole() -> Dictionary:
-	return {"tee": Vector2i(-1, -1), "cup": Vector2i(-1, -1)}
+	return {"tee": Vector2i(-1, -1), "cup": Vector2i(-1, -1), "condition": 100.0}
 
 
 # --- Tiles -------------------------------------------------------------------
@@ -259,7 +261,7 @@ func par() -> int:
 func to_dict() -> Dictionary:
 	var hs: Array = []
 	for h in holes:
-		hs.append([h.tee.x, h.tee.y, h.cup.x, h.cup.y])
+		hs.append([h.tee.x, h.tee.y, h.cup.x, h.cup.y, snappedf(h.get("condition", 100.0), 0.1)])
 	var bs: Array = []
 	for b in buildings:
 		bs.append([b.type, b.cell.x, b.cell.y, b.facing, b.get("paid", 0)])
@@ -285,7 +287,9 @@ func from_dict(d: Dictionary) -> String:
 	tiles = raw
 	holes = []
 	for a in d.get("holes", []):
-		holes.append({"tee": Vector2i(int(a[0]), int(a[1])), "cup": Vector2i(int(a[2]), int(a[3]))})
+		var cond: float = clampf(float(a[4]), 0.0, 100.0) if a.size() > 4 else 100.0
+		holes.append({"tee": Vector2i(int(a[0]), int(a[1])), "cup": Vector2i(int(a[2]), int(a[3])),
+			"condition": cond})
 	if holes.is_empty():
 		holes.append(_empty_hole())
 	buildings = []
@@ -377,9 +381,9 @@ func build_sample_course() -> void:
 	_reindex_buildings()
 
 	holes = [
-		{"tee": Vector2i(5, 38), "cup": Vector2i(42, 26)},
-		{"tee": Vector2i(48, 31), "cup": Vector2i(52, 14)},
-		{"tee": Vector2i(58, 8), "cup": Vector2i(9, 8)},
+		{"tee": Vector2i(5, 38), "cup": Vector2i(42, 26), "condition": 100.0},
+		{"tee": Vector2i(48, 31), "cup": Vector2i(52, 14), "condition": 100.0},
+		{"tee": Vector2i(58, 8), "cup": Vector2i(9, 8), "condition": 100.0},
 	]
 	current = 0
 	changed.emit()

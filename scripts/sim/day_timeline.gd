@@ -14,6 +14,8 @@ const FRAME_TIME := 0.08 # per swing or putt frame
 const STRIP_FRAMES := {"swing": 9, "putt": 7}
 const IMPACT_FRAME := {"swing": 4, "putt": 3}
 const THINK_TIME := 2.5
+## Walking speed multiplier for this build (marshals keep golfers moving).
+static var _speed := 1.0
 ## Walking cost per terrain (T order: rough, fairway, green, sand, water, trees, path).
 ## Golfers prefer cart paths, keep off greens and sand, and never wade through water.
 ## 0 = can't walk there.
@@ -23,7 +25,9 @@ const WALK_COST := [1.2, 1.0, 2.5, 3.0, 0.0, 2.0, 0.4]
 ## golfers: Array of {name, rounds: [{hole, shots, thought}]}, in tee-time order.
 ## Returns {actors: [{name, segs, balls, end, waits: {hole: seconds}, total_wait}], end_time}.
 ## A seg is {t0, t1, anim, a, b, face, thought}; a ball is {t0, t1, a, b, peak, lost}.
-static func build(golfers: Array, course) -> Dictionary:
+## speed > 1 means golfers walk faster and dawdle less (marshals on duty).
+static func build(golfers: Array, course, speed: float = 1.0) -> Dictionary:
+	_speed = maxf(0.1, speed)
 	var out := {"actors": [], "end_time": 0.0}
 	var astar := _build_paths(course)
 	# For each hole, when the previous golfer played their second shot there.
@@ -91,13 +95,78 @@ static func build(golfers: Array, course) -> Dictionary:
 					actor.balls.append({"t0": t, "t1": t, "a": rest, "b": rest, "peak": 0.0, "lost": true, "holed": true})
 				t = _walk(astar, actor, pos, rest, t)
 				pos = rest
-			_seg(actor, t, t + THINK_TIME, "idle", pos, pos, Vector2(1, 1), rd.get("thought", ""))
-			t += THINK_TIME
+			_seg(actor, t, t + THINK_TIME / _speed, "idle", pos, pos, Vector2(1, 1), rd.get("thought", ""))
+			t += THINK_TIME / _speed
 		actor.end = t
 		out.end_time = maxf(out.end_time, t)
 		out.actors.append(actor)
 		k += 1
 	return out
+
+
+## Adds staff to a built timeline so they can be seen at work during the replay.
+## Greenskeepers go from green to green, worst-kept first; marshals stand by the
+## tees. Staff actors have "look" (sprite set) and "staff" (their job) and no balls.
+## They don't change anyone's timings: the club applies their effects itself.
+static func add_staff(tl: Dictionary, course, staff: Dictionary) -> void:
+	var end_time: float = tl.get("end_time", 0.0)
+	if end_time <= 0.0:
+		return
+	var ready: Array = []
+	for i in course.holes.size():
+		if course.hole_ready(i):
+			ready.append(i)
+	if ready.is_empty():
+		return
+	_speed = 1.0
+	var astar := _build_paths(course)
+	var home := Vector2(course.cell_center(course.holes[ready[0]].tee)) + Vector2(-2.5, 2.0)
+	for b in course.buildings:
+		if b.type == "clubhouse":
+			home = Vector2(b.cell) + Vector2(1.5, 3.5)
+			break
+	# Greenskeepers: worst greens first.
+	var by_condition := ready.duplicate()
+	by_condition.sort_custom(func(x, y): return course.holes[x].get("condition", 100.0) < course.holes[y].get("condition", 100.0))
+	for k in int(staff.get("greenskeeper", 0)):
+		var actor := _staff_actor("greenskeeper", k)
+		var pos := home
+		var t := 2.0 + k * 3.0
+		var j := k
+		while t < end_time:
+			var hole: Dictionary = course.holes[by_condition[j % by_condition.size()]]
+			var spot: Vector2 = course.cell_center(hole.cup) + Vector2(1.2 - k * 0.8, 1.0)
+			t = _walk(astar, actor, pos, spot, t)
+			pos = spot
+			var said := "Fixing ball marks." if j % 3 == 0 else ""
+			_seg(actor, t, t + 12.0, "idle", pos, pos, Vector2(-1, -1), said)
+			t += 12.0
+			j += 1
+		actor.end = end_time
+		tl.actors.append(actor)
+	# Marshals: wait at a tee, then move on to the next one.
+	for k in int(staff.get("marshal", 0)):
+		var actor := _staff_actor("marshal", k)
+		var pos := home
+		var t := 1.0 + k * 2.0
+		var j := k
+		while t < end_time:
+			var hole: Dictionary = course.holes[ready[j % ready.size()]]
+			var spot: Vector2 = course.cell_center(hole.tee) + Vector2(1.5, -1.5)
+			t = _walk(astar, actor, pos, spot, t)
+			pos = spot
+			var said := "Keep it moving, folks!" if j % 2 == 1 else ""
+			_seg(actor, t, t + 18.0, "idle", pos, pos, course.cell_center(hole.tee) - pos, said)
+			t += 18.0
+			j += 1
+		actor.end = end_time
+		tl.actors.append(actor)
+
+
+static func _staff_actor(job: String, k: int) -> Dictionary:
+	var label := "Greenskeeper" if job == "greenskeeper" else "Marshal"
+	return {"name": "%s %d" % [label, k + 1], "segs": [], "balls": [], "waits": {}, "total_wait": 0.0,
+		"look": job, "staff": job}
 
 
 static func _seg(actor: Dictionary, t0: float, t1: float, anim: String, a: Vector2, b: Vector2,
@@ -143,7 +212,7 @@ static func _walk(_astar: AStarGrid2D, actor: Dictionary, a: Vector2, b: Vector2
 	for i in points.size() - 1:
 		var p: Vector2 = points[i]
 		var q: Vector2 = points[i + 1]
-		var dur := p.distance_to(q) / WALK_SPEED
+		var dur := p.distance_to(q) / (WALK_SPEED * _speed)
 		if dur <= 0.0:
 			continue
 		_seg(actor, t, t + dur, "walk", p, q, q - p)

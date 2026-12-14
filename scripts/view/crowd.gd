@@ -40,7 +40,7 @@ func start(report: Dictionary, course) -> void:
 	if tl.is_empty():
 		tl = DayTimeline.build(report.golfers, course)
 	for a in tl.actors:
-		a.chars = CharacterSprites.load_set(CHARACTERS[absi(hash(a.name)) % CHARACTERS.size()])
+		a.chars = CharacterSprites.load_set(a.get("look", CHARACTERS[absi(hash(a.name)) % CHARACTERS.size()]))
 		a.seg_i = 0
 		a.ball_i = 0
 		actors.append(a)

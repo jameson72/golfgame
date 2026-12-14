@@ -47,6 +47,11 @@ Pace of play (`scripts/sim/day_timeline.gd`): golfers tee off a few seconds apar
 before the group ahead has moved on waits beside it. Waiting costs happiness (more for impatient golfers), so a
 busy, popular course gets slower and grumpier. The day report rates the pace. The same timeline drives the replay.
 
+Staff and course condition: every hole has a condition from 0 to 100% (shown under the hole name). Each round
+played wears it down, and worn holes make putting harder and golfers grumpier. Greenskeepers ($30 a day) restore
+the worst holes first; you start with one. Marshals ($25 a day) keep golfers moving, so there is less waiting on
+tees. Both walk the course during the day replay. Wages, wear and repair rates are GUESSES in `scripts/sim/club.gd`.
+
 ## How the golfer plays
 - Each tile is 10 yards. Par comes from straight-line hole length (up to 250 yds par 3, up to 470 par 4, else par 5).
 - Before each shot the golfer looks at a fan of possible landing spots and picks the one that leaves the

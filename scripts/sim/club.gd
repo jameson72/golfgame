@@ -10,7 +10,7 @@ const GolferTypes = preload("res://scripts/sim/golfer_types.gd")
 const Buildings = preload("res://scripts/sim/buildings.gd")
 const DayTimeline = preload("res://scripts/sim/day_timeline.gd")
 
-const SAVE_VERSION := 1
+const SAVE_VERSION := 2 # 2 added staff; version 1 saves still load
 
 const START_MONEY := 50000 # GUESS
 const DEFAULT_FEE := 5 # GUESS: dollars per hole
@@ -58,6 +58,7 @@ const HOLE_POINTS_SCALE := 4.0
 ## Price term: + PRICE_BONUS when paying nothing, falling to PRICE_PENALTY at
 ## the golfer's full budget. GUESS
 const PRICE_BONUS := 8.0
+const PRICE_PENALTY := -10.0
 ## Pace of play. Waiting on a tee for the group ahead costs happiness. Seconds are
 ## replay seconds from day_timeline.gd (a whole hole takes about 40-60 of them).
 ## A wait shorter than WAIT_FREE is not noticed. GUESS
@@ -69,7 +70,6 @@ const WAIT_PENALTY_PER_SEC := 0.35
 const WAIT_PENALTY_MAX := 20.0
 ## A single wait this long gets a remark in the feed. GUESS
 const WAIT_REMARK_SECS := 12.0
-const PRICE_PENALTY := -10.0
 ## Scenery: trees/water tiles within this many tiles of the tee-cup line. GUESS
 const SCENERY_RADIUS := 3.0
 ## Tiles closer than this to the line count as "in play", not scenery. GUESS
@@ -86,6 +86,31 @@ const CHALLENGE_FULL_OVER_PAR := 2.5
 const REPUTATION_RATE := 0.2
 const FEED_SIZE := 8
 ## Price ratios (fee paid / budget for the holes played) for course comments. GUESS
+## Staff. Wages are dollars per day per person. GUESS
+const STAFF := {
+	"greenskeeper": {"label": "Greenskeepers", "wage": 30,
+		"blurb": "Restore worn holes. Each one brings back about 40 condition points a day."},
+	"marshal": {"label": "Marshals", "wage": 25,
+		"blurb": "Keep golfers moving, so there is less waiting on tees."},
+}
+const MAX_STAFF := 20
+## Course condition (0-100 per hole). Every round played wears a hole down; the
+## weather takes a little each day; grass grows back a little on its own; each
+## greenskeeper restores KEEPER_POINTS a day, worst hole first. GUESS
+const WEAR_PER_ROUND := 1.0
+const WEAR_PER_DAY := 2.0
+const REGROW_PER_DAY := 3.0
+const KEEPER_POINTS := 40.0
+## Below CONDITION_OK a hole costs happiness, up to PTS_CONDITION at 0. At or above
+## CONDITION_GREAT golfers notice how nice it is. GUESS
+const CONDITION_OK := 75.0
+const CONDITION_GREAT := 90.0
+const PTS_CONDITION := -8.0
+const PTS_GREAT_CONDITION := 1.0
+## Each marshal makes golfers walk and dawdle this much faster, up to MARSHAL_MAX. GUESS
+const MARSHAL_SPEEDUP := 0.15
+const MARSHAL_MAX := 1.6
+
 const VALUE_RATIO := 0.6
 const PRICEY_RATIO := 0.85
 
@@ -94,6 +119,8 @@ var green_fee_per_hole := DEFAULT_FEE
 var reputation := START_REPUTATION
 var day := 1
 var history: Array = []
+## Staff on the payroll, by STAFF id.
+var staff := {"greenskeeper": 1, "marshal": 0}
 
 
 # --- Building and upkeep -----------------------------------------------------
@@ -132,7 +159,48 @@ func daily_upkeep(course) -> int:
 		total += counts[i] * UPKEEP[i]
 	for b in course.buildings:
 		total += Buildings.TYPES[b.type].upkeep
-	return roundi(total)
+	return roundi(total) + daily_wages()
+
+
+## Wages for everyone on the payroll, per day.
+func daily_wages() -> int:
+	var total := 0
+	for id in STAFF:
+		total += STAFF[id].wage * int(staff.get(id, 0))
+	return total
+
+
+func set_staff(id: String, count: int) -> void:
+	if STAFF.has(id):
+		staff[id] = clampi(count, 0, MAX_STAFF)
+
+
+## How much faster golfers get round with the marshals on duty (1 = no marshals).
+func pace_speed() -> float:
+	return minf(MARSHAL_MAX, 1.0 + MARSHAL_SPEEDUP * int(staff.get("marshal", 0)))
+
+
+## End of day: play wears each played hole, the weather takes a little, grass
+## regrows, and greenskeepers fix the worst holes first. rounds[i] = rounds played on hole i.
+func update_condition(course, rounds: Dictionary) -> void:
+	for i in course.holes.size():
+		var h: Dictionary = course.holes[i]
+		var c: float = h.get("condition", 100.0)
+		c -= WEAR_PER_ROUND * rounds.get(i, 0) + WEAR_PER_DAY
+		c += REGROW_PER_DAY
+		h.condition = clampf(c, 0.0, 100.0)
+	var budget := KEEPER_POINTS * int(staff.get("greenskeeper", 0))
+	# Hand out repairs in small chunks to whichever hole is worst right now.
+	while budget > 0.0:
+		var worst := -1
+		for i in course.holes.size():
+			if course.holes[i].condition < 100.0 and (worst == -1 or course.holes[i].condition < course.holes[worst].condition):
+				worst = i
+		if worst == -1:
+			break
+		var fix := minf(minf(5.0, budget), 100.0 - course.holes[worst].condition)
+		course.holes[worst].condition += fix
+		budget -= fix
 
 
 # --- The day -----------------------------------------------------------------
@@ -154,7 +222,7 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 		"turned_away_by_type": {}, "by_type": {}, "avg_satisfaction": 0.0,
 		"income": 0, "upkeep": upkeep, "profit": 0, "money": money,
 		"reputation": reputation, "feed": [], "hole_stats": [], "golfers": [],
-		"fees": 0, "shop_income": 0, "avg_wait": 0.0,
+		"fees": 0, "shop_income": 0, "avg_wait": 0.0, "wages": daily_wages(),
 	}
 	for id in GolferTypes.ids():
 		report.by_type[id] = 0
@@ -165,6 +233,7 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 		# Closed: no golfers, but the grass still needs mowing.
 		report.closed = true
 		report.reason = "No playable holes. Every hole needs a tee and a cup on a green."
+		update_condition(course, {})
 		_finish_day(report, 0, upkeep)
 		return report
 
@@ -215,12 +284,13 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 		for h in results[p]:
 			rounds.append({"hole": h.hole, "shots": h.shots, "thought": h.thought})
 		tl_golfers.append({"name": players[p].name, "rounds": rounds})
-	var timeline := DayTimeline.build(tl_golfers, course)
+	var timeline := DayTimeline.build(tl_golfers, course, pace_speed())
 	var total_wait := 0.0
 	for a in timeline.actors:
 		total_wait += a.total_wait
 	report.avg_wait = total_wait / maxf(1.0, players.size())
 	if keep_shots:
+		DayTimeline.add_staff(timeline, course, staff)
 		report.timeline = timeline
 
 	# 3. Per-hole character: length, scenery and how hard it played today.
@@ -236,6 +306,7 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 			"scenery": scenery_of(course, i),
 			"challenge": clampf(over / CHALLENGE_FULL_OVER_PAR, 0.0, 1.0),
 			"points": 0.0, "strokes": 0, "water": 0, "sand": 0, "three_putt": 0,
+			"condition": float(course.holes[i].get("condition", 100.0)),
 		})
 
 	# 4. Satisfaction. Buildings add (or their absence takes away) happiness for everyone.
@@ -265,6 +336,9 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 			if h.facts.putts >= 3:
 				info.three_putt += 1
 			_add(feed, "Hole %d: %s" % [open[hi] + 1, h.thought])
+			var remark := condition_remark(info.condition, rng)
+			if remark != "":
+				_add(feed, "Hole %d: %s" % [open[hi] + 1, remark])
 		var price_term := lerpf(PRICE_BONUS, PRICE_PENALTY, clampf(g.price_ratio, 0.0, 1.0))
 		var waits: Dictionary = timeline.actors[p].waits if p < timeline.actors.size() else {}
 		var wait_term := 0.0
@@ -307,6 +381,7 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 			"water_share": info.water / n,
 			"sand_share": info.sand / n,
 			"three_putt_share": info.three_putt / n,
+			"condition": info.condition,
 			# GUESS: 2.5 stars for a neutral hole, one star per 3 points.
 			"rating": clampf(2.5 + info.points / n / 3.0, 0.0, 5.0) if players.size() > 0 else 0.0,
 		})
@@ -320,6 +395,10 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 	if players.size() > 0:
 		var target := clampf(report.avg_satisfaction / 100.0 * MAX_REPUTATION, 0.0, MAX_REPUTATION)
 		reputation = clampf(reputation + (target - reputation) * REPUTATION_RATE, 0.0, MAX_REPUTATION)
+	var played := {}
+	for i in open:
+		played[i] = players.size()
+	update_condition(course, played)
 	_finish_day(report, income, upkeep)
 	return report
 
@@ -366,6 +445,12 @@ static func hole_points(h: Dictionary, info: Dictionary, taste: Dictionary, temp
 	if f.water == 0 and f.trees == 0:
 		t += taste.scenery * info.scenery
 	t += taste.easy * clampf(vs_expect / 2.0, -1.0, 1.0)
+	# Condition: a worn hole annoys everyone; a pristine one is a small treat.
+	var cond: float = info.get("condition", 100.0)
+	if cond < CONDITION_OK:
+		bad += PTS_CONDITION * (CONDITION_OK - cond) / CONDITION_OK
+	elif cond >= CONDITION_GREAT:
+		good += PTS_GREAT_CONDITION
 	return good + bad * temper + t * PTS_TASTE
 
 
@@ -395,6 +480,17 @@ static func scenery_of(course, i: int) -> float:
 	if near == 0:
 		return 0.0
 	return clampf(float(pretty) / near / SCENERY_FULL, 0.0, 1.0)
+
+
+## What a golfer might say about a hole's condition ("" most of the time).
+static func condition_remark(cond: float, rng: RandomNumberGenerator) -> String:
+	if cond < 50.0 and rng.randf() < 0.5:
+		return ["These greens are like a ploughed field.", "Does anyone mow this place?"][rng.randi() % 2]
+	if cond < CONDITION_OK and rng.randf() < 0.3:
+		return ["Bumpy greens today.", "The grass is looking tired."][rng.randi() % 2]
+	if cond >= 97.0 and rng.randf() < 0.1:
+		return "Lovely smooth greens."
+	return ""
 
 
 ## What a golfer says after a long wait on a tee. temperament 0 = impatient.
@@ -436,17 +532,23 @@ static func _add(feed: Dictionary, text: String) -> void:
 func to_dict() -> Dictionary:
 	return {
 		"version": SAVE_VERSION, "money": money, "green_fee_per_hole": green_fee_per_hole,
-		"reputation": reputation, "day": day,
+		"reputation": reputation, "day": day, "staff": staff.duplicate(),
 	}
 
 
 ## Returns "" on success, or an error message. History is not saved.
 func from_dict(d: Dictionary) -> String:
-	if int(d.get("version", 0)) != SAVE_VERSION:
+	var version := int(d.get("version", 0))
+	if version < 1 or version > SAVE_VERSION:
 		return "unknown club save version"
 	money = int(d.get("money", START_MONEY))
 	green_fee_per_hole = maxi(0, int(d.get("green_fee_per_hole", DEFAULT_FEE)))
 	reputation = clampf(float(d.get("reputation", START_REPUTATION)), 0.0, MAX_REPUTATION)
 	day = maxi(1, int(d.get("day", 1)))
+	staff = {"greenskeeper": 1, "marshal": 0}
+	var saved_staff = d.get("staff", {"greenskeeper": 1})
+	if saved_staff is Dictionary:
+		for id in STAFF:
+			set_staff(id, int(saved_staff.get(id, 0)))
 	history = []
 	return ""

@@ -30,6 +30,7 @@ func _initialize() -> void:
 	_run("buildings place, block, save and help", _test_buildings)
 	_run("balls never rest inside buildings", _test_balls_not_in_buildings)
 	_run("pace of play: busy days mean longer tee waits", _test_pace)
+	_run("staff: condition wears, greenskeepers restore, marshals speed up", _test_staff)
 	print("== %d passed, %d failed ==" % [_passed, _failed])
 	if _failed > 0:
 		print("Failed: " + ", ".join(PackedStringArray(_failed_names)))
@@ -334,7 +335,15 @@ func _test_pace() -> bool:
 		var rb: Dictionary = busy.simulate_day(c, _rng(100 + i), true)
 		busy_wait += rb.avg_wait * rb.visitors
 		_expect(rb.has("timeline"), "keep_shots stores the timeline")
-		_expect_eq(rb.timeline.actors.size(), rb.visitors, "one timeline actor per visitor")
+		var golfer_actors := 0
+		var keepers := 0
+		for a in rb.timeline.actors:
+			if a.has("staff"):
+				keepers += 1 if a.staff == "greenskeeper" else 0
+			else:
+				golfer_actors += 1
+		_expect_eq(golfer_actors, rb.visitors, "one timeline actor per visitor")
+		_expect_eq(keepers, busy.staff.greenskeeper, "greenskeepers appear in the replay")
 		for g in rb.golfers:
 			_expect(g.wait >= 0.0, "wait is never negative")
 		_expect(rb.golfers[0].wait == 0.0, "first golfer out never waits")
@@ -342,5 +351,62 @@ func _test_pace() -> bool:
 	_expect(busy_wait > quiet_wait, "busy days have more total waiting (%.1f vs %.1f)" % [busy_wait, quiet_wait])
 	var w = load("res://scripts/ui/day_report.gd")
 	_expect(w.pace_text(0.0).begins_with("brisk"), "pace text for no waiting")
+	return true
+
+
+func _test_staff() -> bool:
+	var club = Club.new()
+	_expect_eq(club.staff.greenskeeper, 1, "one greenskeeper to start")
+	var base: int = club.daily_upkeep(_sample())
+	club.set_staff("marshal", 2)
+	_expect_eq(club.daily_upkeep(_sample()) - base, Club.STAFF.marshal.wage * 2, "wages are part of daily costs")
+	club.set_staff("marshal", 999)
+	_expect_eq(club.staff.marshal, Club.MAX_STAFF, "staff count is capped")
+	club.set_staff("nobody", 3)
+	_expect(not club.staff.has("nobody"), "unknown staff ignored")
+	_expect(club.pace_speed() > 1.0, "marshals speed golfers up")
+
+	# Wear and repair.
+	var c = _sample()
+	var none = Club.new()
+	none.set_staff("greenskeeper", 0)
+	none.update_condition(c, {0: 30, 1: 30, 2: 30})
+	_expect(c.holes[0].condition < 75.0, "30 rounds wear a hole (%.1f)" % c.holes[0].condition)
+	var worn: float = c.holes[0].condition
+	var keepers = Club.new()
+	keepers.set_staff("greenskeeper", 3)
+	keepers.update_condition(c, {})
+	_expect(c.holes[0].condition > worn, "greenskeepers restore condition")
+	for h in c.holes:
+		_expect(h.condition >= 0.0 and h.condition <= 100.0, "condition stays in 0-100")
+
+	# A worn course makes golfers unhappier than a pristine one.
+	var sat_good := 0.0
+	var sat_bad := 0.0
+	for i in 4:
+		var good_course = _sample()
+		var bad_course = _sample()
+		for h in bad_course.holes:
+			h.condition = 10.0
+		sat_good += Club.new().simulate_day(good_course, _rng(200 + i)).avg_satisfaction
+		sat_bad += Club.new().simulate_day(bad_course, _rng(200 + i)).avg_satisfaction
+	_expect(sat_good > sat_bad + 5.0, "worn holes cost happiness (%.1f vs %.1f)" % [sat_good / 4, sat_bad / 4])
+
+	# Course save keeps condition; club save keeps staff; old saves still load.
+	c.holes[1].condition = 42.5
+	var c2 = CourseData.new()
+	_expect_eq(c2.from_dict(JSON.parse_string(JSON.stringify(c.to_dict()))), "", "course loads")
+	_expect(absf(c2.holes[1].condition - 42.5) < 0.01, "condition saved")
+	var d: Dictionary = c.to_dict()
+	d.version = 2
+	for a in d.holes:
+		a.resize(4)
+	_expect_eq(c2.from_dict(d), "", "version 2 course loads")
+	_expect_eq(c2.holes[1].condition, 100.0, "old saves start pristine")
+	var b = Club.new()
+	_expect_eq(b.from_dict(JSON.parse_string(JSON.stringify(club.to_dict()))), "", "club loads")
+	_expect_eq(int(b.staff.marshal), Club.MAX_STAFF, "staff saved")
+	_expect_eq(b.from_dict({"version": 1, "money": 5}), "", "version 1 club loads")
+	_expect_eq(int(b.staff.greenskeeper), 1, "old club saves get the default keeper")
 	return true
 

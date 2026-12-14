@@ -38,7 +38,10 @@ func show_report(r: Dictionary) -> void:
 	s += "Green fees  [color=lightgreen]+$%s[/color]\n" % _money(r.get("fees", r.income))
 	if r.get("shop_income", 0) > 0:
 		s += "Clubhouse, shop and food  [color=lightgreen]+$%s[/color]\n" % _money(r.shop_income)
-	s += "Upkeep  [color=salmon]-$%s[/color]\n" % _money(r.upkeep)
+	var wages: int = r.get("wages", 0)
+	s += "Upkeep  [color=salmon]-$%s[/color]\n" % _money(r.upkeep - wages)
+	if wages > 0:
+		s += "Staff wages  [color=salmon]-$%s[/color]\n" % _money(wages)
 	var col := "lightgreen" if r.profit >= 0 else "salmon"
 	s += "Profit  [color=%s]%s$%s[/color]   Balance %s\n" % [col, "+" if r.profit >= 0 else "-", _money(absi(r.profit)), money_text(r.money)]
 	s += "Reputation: %s (%.1f stars)\n\n" % [stars(r.reputation), r.reputation]
@@ -52,6 +55,8 @@ func show_report(r: Dictionary) -> void:
 				notes.append("%d%% found water" % roundi(h.water_share * 100.0))
 			if h.sand_share >= 0.2:
 				notes.append("%d%% found sand" % roundi(h.sand_share * 100.0))
+			if h.get("condition", 100.0) < 75.0:
+				notes.append("worn, condition %d%%" % roundi(h.condition))
 			if h.three_putt_share >= 0.15:
 				notes.append("%d%% three-putted" % roundi(h.three_putt_share * 100.0))
 			if not notes.is_empty():
