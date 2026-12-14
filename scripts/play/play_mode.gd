@@ -14,6 +14,8 @@ enum { OFF, AIM, POWER, TIMING, BUSY, HOLE_DONE, ROUND_DONE }
 
 ## Seconds for the power meter to go from empty to full. GUESS
 const POWER_TIME := 1.0
+## The putter's power bar moves this many times slower, for finer touch. GUESS
+const PUTT_METER_SLOWER := 1.4
 ## Timing within this of the centre counts as a perfect strike.
 const SWEET := 0.08
 ## Seconds for the timing needle to cross the gauge, for the least and most
@@ -56,6 +58,12 @@ var hint: Label
 var shots_label: RichTextLabel
 var hole_lines: Array = []
 var pro_dialog: AcceptDialog
+var summary_dialog: AcceptDialog
+## A short line over the ball after each shot ("212 yds, fairway").
+var callout := ""
+var callout_at := Vector2.ZERO
+var callout_time := 0.0
+const CALLOUT_SECONDS := 2.2
 
 
 func _ready() -> void:
@@ -107,6 +115,17 @@ func _ready() -> void:
 	box.add_child(shots_label)
 	pro_dialog = _make_pro_dialog()
 	layer.add_child(pro_dialog)
+	summary_dialog = AcceptDialog.new()
+	summary_dialog.title = "Your round"
+	summary_dialog.ok_button_text = "Back to building"
+	var t := RichTextLabel.new()
+	t.name = "Text"
+	t.bbcode_enabled = true
+	t.custom_minimum_size = Vector2(420, 260)
+	summary_dialog.add_child(t)
+	summary_dialog.confirmed.connect(quit)
+	summary_dialog.canceled.connect(quit)
+	layer.add_child(summary_dialog)
 	if host != null:
 		host.view.rotated.connect(queue_redraw)
 
@@ -210,7 +229,7 @@ func _new_stroke() -> void:
 	var cup: Vector2 = course.cell_center(course.cup)
 	if not on_tee and course.play_at(ball) == T.GREEN:
 		club = PlayerGolf.PUTTER
-		aim = cup
+		aim = golf.caddie_putt_aim(course, ball, cup)
 	else:
 		aim = _caddie_target()
 		club = golf.suggest_club(course, ball, aim, on_tee)
@@ -238,10 +257,15 @@ func _caddie_aim() -> void:
 	if state != AIM:
 		return
 	club_locked = false
-	aim = _caddie_target()
-	club = golf.suggest_club(host.course, ball, aim, on_tee)
-	if club == PlayerGolf.PUTTER:
-		aim = host.course.cell_center(host.course.cup)
+	var cup: Vector2 = host.course.cell_center(host.course.cup)
+	if not on_tee and host.course.play_at(ball) == T.GREEN:
+		club = PlayerGolf.PUTTER
+		aim = golf.caddie_putt_aim(host.course, ball, cup)
+	else:
+		aim = _caddie_target()
+		club = golf.suggest_club(host.course, ball, aim, on_tee)
+		if club == PlayerGolf.PUTTER:
+			aim = golf.caddie_putt_aim(host.course, ball, cup)
 	_update_preview()
 
 
@@ -261,6 +285,9 @@ func quit() -> void:
 		return
 	active = false
 	state = OFF
+	callout_time = 0.0
+	if summary_dialog.visible:
+		summary_dialog.hide()
 	hud.visible = false
 	host.side_panel.visible = true
 	host.busy = false
@@ -299,7 +326,7 @@ func _update_preview() -> void:
 	needed = golf.power_for(course, ball, aim, club, on_tee)
 	if club == PlayerGolf.PUTTER:
 		_preview = {}
-		_read = golf.putt_read(course, ball, cup, aim, minf(needed, 1.0), 0.5)
+		_read = golf.putt_read(course, ball, cup, aim, minf(needed, 1.0), 0.7)
 	else:
 		_read = PackedVector2Array()
 		_preview = golf.preview(course, ball, cup, aim, club, minf(needed, 1.0), on_tee)
@@ -380,7 +407,8 @@ func _process(delta: float) -> void:
 		POWER:
 			# The bar fills to the end, sweeps back down to empty, and up again,
 			# until Space stops it.
-			power += power_dir * delta / POWER_TIME
+			var fill_time := POWER_TIME * (PUTT_METER_SLOWER if club == PlayerGolf.PUTTER else 1.0)
+			power += power_dir * delta / fill_time
 			if power >= PlayerGolf.OVERSWING_MAX:
 				power = 2.0 * PlayerGolf.OVERSWING_MAX - power
 				power_dir = -1.0
@@ -399,6 +427,9 @@ func _process(delta: float) -> void:
 				needle = -2.0 - needle
 				needle_dir = 1.0
 			meter.queue_redraw()
+	if callout_time > 0.0:
+		callout_time = maxf(0.0, callout_time - delta)
+		queue_redraw()
 	if following and host.overlay.show_ball:
 		var cam: Camera2D = host.camera
 		var want: Vector2 = host.camera_target_for(host.view.tile_to_screen(host.overlay.ball), cam.zoom.x)
@@ -455,6 +486,7 @@ func _play_shot(shot: Dictionary) -> void:
 	host._log("%s  [color=gray](%s)[/color]" % [line, shot.strike])
 	hole_lines.append("%s\n   [color=gray]%s[/color]" % [line, shot.strike])
 	_show_lines()
+	_show_callout(shot)
 	if shot.holed:
 		await _finish_hole(true)
 	elif strokes >= GolferSim.MAX_STROKES:
@@ -462,6 +494,25 @@ func _play_shot(shot: Dictionary) -> void:
 		await _finish_hole(false)
 	else:
 		_new_stroke()
+
+
+func _show_callout(shot: Dictionary) -> void:
+	var course = host.course
+	if shot.holed:
+		callout = "In the hole!"
+	elif shot.penalty > 0:
+		callout = shot.outcome
+	elif shot.kind == "putt":
+		callout = "%d ft left" % roundi(shot.rest.distance_to(course.cell_center(course.cup)) * 30.0)
+	else:
+		var lie: int = course.play_at(shot.rest)
+		callout = "%d yds, %s" % [roundi(shot.from.distance_to(shot.rest) * course.YARDS_PER_TILE),
+			_lie_word(lie).to_lower()]
+		if shot.get("mishit", false):
+			callout = "Mishit! " + callout
+	callout_at = shot.rest
+	callout_time = CALLOUT_SECONDS
+	queue_redraw()
 
 
 func _finish_hole(holed: bool) -> void:
@@ -475,6 +526,10 @@ func _finish_hole(holed: bool) -> void:
 	hole_lines.append("[b]%d strokes: %s[/b]" % [strokes, word])
 	_show_lines()
 	var diff := strokes - par
+	if holed and diff <= -1:
+		host.sfx.play("crowd_cheer")
+	elif not holed or diff >= 2:
+		host.sfx.play("crowd_groan")
 	var reaction := ""
 	if holed and diff <= -1:
 		reaction = "celebrate"
@@ -500,7 +555,48 @@ func _finish_hole(holed: bool) -> void:
 		host._log("[b]Your round: %d on a par %d (%+d)[/b]" % [total, total_par, total - total_par])
 		hole_lines.append("[color=gold][b]Round: %d on a par %d (%+d)[/b][/color]" % [total, total_par, total - total_par])
 		_show_lines()
+		_show_summary()
 	_update_hud()
+
+
+## The end-of-round card: each hole against par, totals and the highlights.
+func _show_summary() -> void:
+	var course = host.course
+	var total := 0
+	var total_par := 0
+	var counts := {}
+	var s := "[b]%s[/b]\n\n" % golf.pro.name
+	for i in holes_to_play:
+		var sc: int = host.last_scores[i]
+		var par: int = course.par_of(i)
+		total += sc
+		total_par += par
+		var word: String = GolferSim.score_name(sc, par)
+		counts[word] = counts.get(word, 0) + 1
+		var col := "white"
+		if sc < par:
+			col = "gold"
+		elif sc > par:
+			col = "salmon"
+		s += "Hole %d  (par %d):  [color=%s]%d  %s[/color]\n" % [i + 1, par, col, sc, word]
+	s += "\n[b]Total %d on a par %d (%s)[/b]\n" % [total, total_par, _vs_par(total - total_par)]
+	var parts: Array = []
+	for w in ["Hole in one!", "Albatross", "Eagle", "Birdie", "Par", "Bogey"]:
+		if counts.has(w):
+			var label: String = w.to_lower().trim_suffix("!")
+			if counts[w] > 1:
+				label = label.replace("hole in one", "holes in one") if label.begins_with("hole") else label + "s"
+			parts.append("%d %s" % [counts[w], label])
+	if not parts.is_empty():
+		s += ", ".join(PackedStringArray(parts))
+	(summary_dialog.get_node("Text") as RichTextLabel).text = s
+	summary_dialog.popup_centered()
+
+
+static func _vs_par(d: int) -> String:
+	if d == 0:
+		return "even"
+	return "%+d" % d
 
 
 # --- HUD -----------------------------------------------------------------------
@@ -531,7 +627,7 @@ func _update_hud() -> void:
 		s += "Lie: %s\nTo the cup: %d ft\n" % [lie_name, roundi(to_pin * 30.0)]
 		s += "Club: [b]Putter[/b] (full meter rolls %d ft)\nAim: %d ft\n" % [
 			roundi(PlayerGolf.putt_scale(ball, aim) * 30.0), roundi(ball.distance_to(aim) * 30.0)]
-		s += "[color=gray]The dotted line shows how the putt starts to break.[/color]"
+		s += "[color=gray]The caddie has lined you up for the break; the dotted line shows how it starts to curl. Click to aim your own line.[/color]"
 	else:
 		var plays := roundi((to_pin + GolferSim.climb(course, ball, cup)) * yd)
 		var plays_note := " (plays %d)" % plays if absi(plays - roundi(to_pin * yd)) >= 3 else ""
@@ -617,7 +713,11 @@ func _draw_meter() -> void:
 # --- Aiming preview (world space) ------------------------------------------------
 
 func _draw() -> void:
-	if not active or not (state == AIM or state == POWER or state == TIMING):
+	if not active:
+		return
+	if callout_time > 0.0 and callout != "":
+		_draw_callout()
+	if not (state == AIM or state == POWER or state == TIMING):
 		return
 	var view = host.view
 	var course = host.course
@@ -657,6 +757,17 @@ func _draw() -> void:
 		var a: Vector2 = view.tile_to_screen(aim)
 		draw_line(a + Vector2(-3, -3), a + Vector2(3, 3), Color(1, 0.6, 0.3), 1.0)
 		draw_line(a + Vector2(-3, 3), a + Vector2(3, -3), Color(1, 0.6, 0.3), 1.0)
+
+
+func _draw_callout() -> void:
+	var font := ThemeDB.fallback_font
+	var size := 12
+	var alpha := clampf(callout_time * 2.0, 0.0, 1.0)
+	var w := font.get_string_size(callout, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var p: Vector2 = host.view.tile_to_screen(callout_at) + Vector2(-w * 0.5, -58)
+	draw_rect(Rect2(p + Vector2(-5, -13), Vector2(w + 10, 18)), Color(0.05, 0.1, 0.06, 0.75 * alpha))
+	var col := Color(1, 0.9, 0.4, alpha) if callout == "In the hole!" else Color(1, 1, 1, alpha)
+	draw_string(font, p, callout, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
 
 
 func _iso_circle(center: Vector2, r: float, col: Color, filled: bool) -> void:

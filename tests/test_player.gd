@@ -180,6 +180,14 @@ func _test_putt_break() -> bool:
 	_expect(r.rest.y > cup.y + 0.1, "it breaks downhill (+y): rest %s" % r.rest)
 	var stopped: bool = r.path.size() > 2
 	_expect(stopped, "the putt has a path")
+	# The caddie's line allows for the break: a perfect stroke on it drops.
+	var g = PlayerGolf.new()
+	var from := cup + Vector2(-2, 0)
+	var aim: Vector2 = g.caddie_putt_aim(c, from, cup)
+	_expect(aim.y < cup.y, "the caddie aims above the cup, uphill of the break: %s" % aim)
+	var read: Dictionary = PlayerGolf.roll_putt(c, from, (aim - from).normalized(),
+		PlayerGolf.putt_speed(from.distance_to(aim) + PlayerGolf.PUTT_PAST), cup)
+	_expect(read.holed, "a perfect stroke on the caddie's line drops")
 	return true
 
 
@@ -187,7 +195,7 @@ func _test_putt_scale() -> bool:
 	var a := Vector2(10, 10)
 	_expect(is_equal_approx(PlayerGolf.putt_scale(a, a + Vector2(0.2, 0)), PlayerGolf.PUTT_SCALE_MIN), "short putts use the minimum scale")
 	_expect(is_equal_approx(PlayerGolf.putt_scale(a, a + Vector2(10, 0)), PlayerGolf.PUTT_SCALE_MAX), "long putts are capped")
-	_expect(absf(PlayerGolf.putt_power_for(a, a + Vector2(2, 0)) - 1.0 / 1.5) < 0.01, "aiming 2 tiles away needs two thirds power")
+	_expect(absf(PlayerGolf.putt_power_for(a, a + Vector2(2, 0)) - (2.0 + PlayerGolf.PUTT_PAST) / 3.0) < 0.01, "aiming 2 tiles away needs about two thirds power")
 	var c = _flat_course()
 	var g = PlayerGolf.new()
 	var cup: Vector2 = c.cell_center(c.cup)

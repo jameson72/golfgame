@@ -17,6 +17,7 @@ const PixelTheme = preload("res://scripts/ui/pixel_theme.gd")
 const Buildings = preload("res://scripts/sim/buildings.gd")
 const Goals = preload("res://scripts/sim/goals.gd")
 const PlayMode = preload("res://scripts/play/play_mode.gd")
+const Audio = preload("res://scripts/audio.gd")
 ## Toolbar icons, in tool order (terrains, then tee and cup).
 const TOOL_ICONS := [
 	preload("res://assets/ui/icon_rough.png"), preload("res://assets/ui/icon_fairway.png"),
@@ -94,6 +95,8 @@ var goals_dialog: AcceptDialog
 var day_report: AcceptDialog
 ## Playing the course yourself, as one of the pros.
 var play: Node2D
+## Sound effects, ambience and music.
+var sfx: Node
 ## The building and club side panel (hidden while playing yourself).
 var side_panel: PanelContainer
 
@@ -116,6 +119,8 @@ func _ready() -> void:
 	crowd.setup(view, objects)
 	objects.crowd = crowd
 	crowd.finished.connect(_on_day_replay_done)
+	sfx = Audio.new()
+	add_child(sfx)
 	play = PlayMode.new()
 	play.host = self
 	add_child(play)
@@ -361,7 +366,7 @@ func _build_ui() -> void:
 	side.add_child(log_label)
 
 	var help := Label.new()
-	help.text = "Keys 1-9, 0: tools   R: turn building\nLeft drag: paint / place   Right drag: erase\nMiddle drag or WASD: pan   Wheel: zoom\nQ / E: rotate   Ctrl+Z: undo   Space: play hole\n] / [: raise / lower ground   \\: level ground"
+	help.text = "Keys 1-9, 0: tools   R: turn building\nLeft drag: paint / place   Right drag: erase\nMiddle drag or WASD: pan   Wheel: zoom\nQ / E: rotate   Ctrl+Z: undo   Space: play hole\n] / [: raise / lower ground   \\: level ground\nP: play it yourself   M: music on/off"
 	help.add_theme_font_size_override("font_size", 11)
 	help.modulate = Color(1, 1, 1, 0.7)
 	side.add_child(help)
@@ -576,6 +581,9 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M:
+		_log("Music %s (M)." % ("on" if sfx.toggle_music() else "off"))
+		return
 	if play.active:
 		_play_mode_input(event)
 		return
@@ -629,6 +637,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				if mb.pressed:
 					_push_undo()
 					_apply_at_mouse()
+					if current_tool != TOOL_BUILD and not busy:
+						sfx.play("build_place", -4.0)
 			MOUSE_BUTTON_RIGHT:
 				painting = mb.pressed
 				erasing = true
@@ -730,6 +740,7 @@ func _place_building(cell: Vector2i) -> void:
 		_log("[color=orange]A %s costs $%d.[/color]" % [Buildings.TYPES[build_type].name, cost])
 		return
 	course.add_building(build_type, cell, build_facing, 0 if sandbox else cost)
+	sfx.play("build_place")
 	_update_money()
 
 
@@ -738,6 +749,7 @@ func _remove_building_at(cell: Vector2i) -> void:
 	if i == -1:
 		return
 	var b: Dictionary = course.remove_building(i)
+	sfx.play("demolish")
 	club.money += roundi(b.get("paid", 0) * Buildings.REFUND_SHARE)
 	_update_money()
 
@@ -1014,6 +1026,8 @@ func _on_day_replay_done() -> void:
 	_refresh_panels()
 	view.queue_redraw() # condition changed: show wear
 	report.goals = _check_goals(report)
+	if report.profit > 0:
+		sfx.play("cash_register")
 	_log("Day %d over: profit %s$%d, reputation %.1f stars." % [
 		report.day, "+" if report.profit >= 0 else "-", absi(report.profit), report.reputation])
 	day_report.show_report(report)
@@ -1132,7 +1146,13 @@ func _animate_shot(shot: Dictionary) -> void:
 	var anim := "putt" if putt else "swing"
 	var frames: int = overlay.strip_length(anim)
 	var impact := 3 if putt else 4 # frame where the club meets the ball
+	if not putt:
+		# The sound's strike lands about 0.27 s in; the club meets the ball after 5 frames.
+		var whoosh := "swing_driver" if shot.club in ["Driver", "3 Wood"] else "swing_iron"
+		get_tree().create_timer(maxf(0.0, (impact + 1) * 0.08 - 0.27)).timeout.connect(sfx.play.bind(whoosh))
 	await _play_frames(anim, 0, impact, 0.08)
+	if putt:
+		sfx.play("putt_tap")
 	_play_frames(anim, impact + 1, frames - 1, 0.08) # follow-through runs while the ball flies
 
 	var tw := create_tween()
@@ -1145,7 +1165,10 @@ func _animate_shot(shot: Dictionary) -> void:
 		tw.tween_method(_set_ball_on_path.bind(path, dt), 0.0, dur, dur)
 		await tw.finished
 		overlay.add_trail(from, shot.rest, shot.rest, shot.penalty > 0)
+		if shot.holed:
+			sfx.play("ball_in_cup")
 		if shot.penalty > 0:
+			sfx.play("ball_splash")
 			overlay.show_splash(path[path.size() - 1])
 			overlay.show_ball = false
 			await get_tree().create_timer(0.6).timeout
@@ -1155,14 +1178,19 @@ func _animate_shot(shot: Dictionary) -> void:
 			0.0, 1.0, 0.4 + from.distance_to(rest) * 1.5)
 		await tw.finished
 		overlay.add_trail(from, rest, rest, false)
+		if shot.holed:
+			sfx.play("ball_in_cup")
 	else:
 		var peak := clampf(carry * shot.get("loft", 0.3), 0.3, 5.0)
 		tw.tween_method(func(t: float) -> void: overlay.set_ball(from.lerp(land, t), sin(PI * t) * peak),
 			0.0, 1.0, 0.35 + carry * 0.035)
+		tw.tween_callback(_on_ball_landed.bind(shot))
 		if shot.penalty == 0 and rest != land:
 			tw.tween_method(func(t: float) -> void: overlay.set_ball(land.lerp(rest, ease(t, 0.4)), 0.0),
 				0.0, 1.0, 0.2 + land.distance_to(rest) * 0.15)
 		await tw.finished
+		if shot.holed:
+			sfx.play("ball_in_cup")
 		overlay.add_trail(from, land, rest, shot.penalty > 0)
 		if shot.penalty > 0:
 			if shot.outcome.begins_with("Water"):
@@ -1172,6 +1200,13 @@ func _animate_shot(shot: Dictionary) -> void:
 			overlay.set_ball(rest, 0.0)
 	await get_tree().create_timer(0.2).timeout
 	await _walk(from, rest)
+
+
+func _on_ball_landed(shot: Dictionary) -> void:
+	if shot.outcome.begins_with("Water"):
+		sfx.play("ball_splash")
+	elif course.play_at(shot.land) == T.SAND:
+		sfx.play("bunker_thud")
 
 
 func _set_ball_on_path(t: float, path: PackedVector2Array, dt: float) -> void:

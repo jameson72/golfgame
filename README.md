@@ -91,7 +91,14 @@ The dotted arc shows where a pure strike comes down (allowing for the climb), th
 coloured by what's there, and the dashed line the roll. On the green the putter's dotted line shows how the
 putt starts to break. Your full shots use the same flight and roll code as the simulated golfers
 (`golfer_sim.gd resolve_flight`); putts roll for real over the slope (`scripts/sim/player_golf.gd`).
-Scores go on the scorecard's Score row.
+Scores go on the scorecard's Score row, and a card at the end shows the round against par. On the green
+the caddie lines you up for the break (press C to get the caddie's line back after aiming your own). The power
+mark for a putt is set to roll a little past the cup, and the putter's bar moves slower than the other clubs'.
+
+## Sound
+Placeholder sounds and music from `assets/audio/` (see its README), played by `scripts/audio.gd`: swings, putts,
+splashes, bunkers, the cup, crowd reactions, building and the day's takings, with birdsong and a calm music loop.
+**M** turns the music on and off.
 
 ## How the golfer plays
 - Each tile is 10 yards. Par comes from straight-line hole length (up to 250 yds par 3, up to 470 par 4, else par 5).

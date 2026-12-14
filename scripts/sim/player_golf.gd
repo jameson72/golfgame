@@ -48,8 +48,14 @@ const MISHIT_TIMING := 0.85
 ## pulled downhill by SLOPE_PULL per step of slope per tile.
 const PUTT_DECEL: Array = [5.0, 1.8, 1.0, 12.0, 30.0, 8.0, 1.4]
 const SLOPE_PULL := 0.6
-const CUP_RADIUS := 0.07 # about 2 ft: generous, for fun
-const CAPTURE_SPEED := 0.65 # faster than this and the ball lips out
+const CUP_RADIUS := 0.08 # about 2.4 ft: generous, for fun
+const CAPTURE_SPEED := 0.6 # faster than this and the ball lips out
+## A slow ball is caught from further out: the cup's pull grows to this much
+## wider as the ball's speed drops to nothing. GUESS
+const CUP_SLOW_BONUS := 0.7
+## The power mark aims a putt to die this far past the cup, so a putt struck at
+## the mark has pace to drop. Tiles. GUESS
+const PUTT_PAST := 0.06
 const PUTT_DT := 1.0 / 60.0
 const PUTT_MAX_TIME := 12.0
 ## The putter's full-power distance scales with how far away the aim is, so
@@ -188,7 +194,7 @@ static func putt_scale(pos: Vector2, target: Vector2) -> float:
 
 
 static func putt_power_for(pos: Vector2, target: Vector2) -> float:
-	return pos.distance_to(target) / putt_scale(pos, target)
+	return (pos.distance_to(target) + PUTT_PAST) / putt_scale(pos, target)
 
 
 ## Rolls a putt. speed0 in tiles/s along dir. Returns {path: PackedVector2Array
@@ -219,8 +225,11 @@ static func roll_putt(course, from: Vector2, dir: Vector2, speed0: float, cup: V
 		else:
 			v = nv
 		var np := p + v * PUTT_DT
-		# Did the ball pass over the cup slowly enough to drop?
-		if _seg_dist(p, np, cup) < CUP_RADIUS and v.length() < CAPTURE_SPEED:
+		# Did the ball pass over the cup slowly enough to drop? Slow balls are
+		# caught from a little further out.
+		var sp := v.length()
+		var radius := CUP_RADIUS * (1.0 + CUP_SLOW_BONUS * clampf(1.0 - sp / CAPTURE_SPEED, 0.0, 1.0))
+		if _seg_dist(p, np, cup) < radius and sp < CAPTURE_SPEED:
 			path.append(cup)
 			return {"path": path, "rest": cup, "holed": true}
 		var nlie: int = course.play_at(np)
@@ -278,6 +287,35 @@ func putt(course, pos: Vector2, cup: Vector2, target: Vector2, power: float, tim
 	else:
 		shot.outcome = "%d ft left" % roundi(r.rest.distance_to(cup) * 30.0)
 	return shot
+
+
+## The caddie's read: an aim point (its direction is the line, its distance sets
+## the power mark) that holes the putt on a perfect stroke, allowing for break.
+## Falls back to the cup itself when nothing drops.
+func caddie_putt_aim(course, pos: Vector2, cup: Vector2) -> Vector2:
+	if pos.distance_to(cup) < 0.05:
+		return cup
+	# Roll a putt at the aim point, see where it passes the cup, and move the
+	# aim by the miss. A few rounds of that settle on a line that drops.
+	var aim := cup
+	for i in 16:
+		var r := roll_putt(course, pos, (aim - pos).normalized(),
+			putt_speed(pos.distance_to(aim) + PUTT_PAST), cup)
+		if r.holed:
+			return aim
+		var path: PackedVector2Array = r.path
+		var closest := path[0]
+		for q in path:
+			if q.distance_to(cup) < closest.distance_to(cup):
+				closest = q
+		if closest.distance_to(cup) < CUP_RADIUS:
+			# On line but racing past (often downhill): hit it softer.
+			aim = pos + (aim - pos) * 0.88
+		else:
+			aim += (cup - closest) * 0.9
+		if aim.distance_to(pos) < 0.05:
+			return cup
+	return aim
 
 
 ## The first part of a putt's line, for reading the break (a perfect stroke at power).
