@@ -19,6 +19,7 @@ const TEE_MARKERS = preload("res://assets/objects/tee_markers_red.png")
 
 var view # course_view.gd
 var overlay # overlay.gd, which owns the golfer's position and animation
+var crowd # crowd.gd, golfers replaying a simulated day
 ## Show hole numbers next to each tee.
 var show_labels := true
 
@@ -83,6 +84,9 @@ func _draw() -> void:
 	var golfer: Dictionary = overlay.golfer_sprite() if overlay != null else {}
 	if not golfer.is_empty():
 		items.append([golfer.depth, golfer])
+	if crowd != null:
+		for g in crowd.sprites():
+			items.append([g.depth, g])
 	items.sort_custom(func(x, y): return x[0] < y[0])
 	for it in items:
 		if it[1] is Dictionary:

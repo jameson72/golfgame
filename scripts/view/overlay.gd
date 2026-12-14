@@ -4,50 +4,9 @@ extends Node2D
 
 const BALL = preload("res://assets/objects/ball.png")
 const BALL_SHADOW = preload("res://assets/objects/ball_shadow.png")
-## Golfer idle frames, indexed by screen direction: 0 = east, then clockwise in
-## 45 degree steps (south-east, south, ...), matching Vector2.angle() on screen.
-const GOLFER := [
-	preload("res://assets/characters/golfer_a/idle_east.png"),
-	preload("res://assets/characters/golfer_a/idle_south-east.png"),
-	preload("res://assets/characters/golfer_a/idle_south.png"),
-	preload("res://assets/characters/golfer_a/idle_south-west.png"),
-	preload("res://assets/characters/golfer_a/idle_west.png"),
-	preload("res://assets/characters/golfer_a/idle_north-west.png"),
-	preload("res://assets/characters/golfer_a/idle_north.png"),
-	preload("res://assets/characters/golfer_a/idle_north-east.png"),
-]
-## Golfer idle frames are 48x48; the feet sit about here.
+const CharacterSprites = preload("res://scripts/view/character_sprites.gd")
+## Feet of a 48px idle frame, used to place the thought bubble.
 const GOLFER_FEET := Vector2(24, 46)
-## Animation strips, square frames side by side, for the four diagonal (grid)
-## directions. "feet" is where the feet sit inside one frame.
-const STRIPS := {
-	"walk": {"feet": Vector2(40, 64), "dirs": [
-		preload("res://assets/characters/golfer_a/walk_south-east_strip.png"),
-		preload("res://assets/characters/golfer_a/walk_south-west_strip.png"),
-		preload("res://assets/characters/golfer_a/walk_north-west_strip.png"),
-		preload("res://assets/characters/golfer_a/walk_north-east_strip.png")]},
-	"swing": {"feet": Vector2(34, 56), "dirs": [
-		preload("res://assets/characters/golfer_a/swing_south-east_strip.png"),
-		preload("res://assets/characters/golfer_a/swing_south-west_strip.png"),
-		preload("res://assets/characters/golfer_a/swing_north-west_strip.png"),
-		preload("res://assets/characters/golfer_a/swing_north-east_strip.png")]},
-	"putt": {"feet": Vector2(34, 56), "dirs": [
-		preload("res://assets/characters/golfer_a/putt_south-east_strip.png"),
-		preload("res://assets/characters/golfer_a/putt_south-west_strip.png"),
-		preload("res://assets/characters/golfer_a/putt_north-west_strip.png"),
-		preload("res://assets/characters/golfer_a/putt_north-east_strip.png")]},
-	"celebrate": {"feet": Vector2(34, 56), "dirs": [
-		preload("res://assets/characters/golfer_a/celebrate_south-east_strip.png"),
-		preload("res://assets/characters/golfer_a/celebrate_south-west_strip.png"),
-		preload("res://assets/characters/golfer_a/celebrate_north-west_strip.png"),
-		preload("res://assets/characters/golfer_a/celebrate_north-east_strip.png")]},
-	# Only drawn facing the viewer (see face_viewer), so the back views repeat the front ones.
-	"frustrated": {"feet": Vector2(34, 56), "dirs": [
-		preload("res://assets/characters/golfer_a/frustrated_south-east_strip.png"),
-		preload("res://assets/characters/golfer_a/frustrated_south-west_strip.png"),
-		preload("res://assets/characters/golfer_a/frustrated_south-west_strip.png"),
-		preload("res://assets/characters/golfer_a/frustrated_south-east_strip.png")]},
-}
 
 var view # course_view.gd
 var objects # objects_layer.gd, which draws the golfer sorted among trees
@@ -57,7 +16,7 @@ var show_ball := false
 var golfer := Vector2.ZERO
 var golfer_facing := Vector2(1, 0) # tile units, direction the golfer looks
 var show_golfer := false
-## "idle", or a key of STRIPS; golfer_frame picks the frame in the strip.
+## "idle", or an animation strip name (see character_sprites.gd); golfer_frame picks the frame.
 var golfer_anim := "idle"
 var golfer_frame := 0
 ## Turn the golfer towards the viewer (south-east or south-west), for reactions.
@@ -95,8 +54,7 @@ func set_golfer_anim(anim: String, frame: int, toward_viewer: bool = false) -> v
 
 
 func strip_length(anim: String) -> int:
-	var tex: Texture2D = STRIPS[anim].dirs[0]
-	return tex.get_width() / tex.get_height()
+	return CharacterSprites.strip_length(CharacterSprites.load_set("golfer_a"), anim)
 
 
 func add_trail(from: Vector2, land: Vector2, rest: Vector2, penalty: bool) -> void:
@@ -144,27 +102,9 @@ func golfer_sprite() -> Dictionary:
 		return {}
 	var gs := _golfer_screen()
 	var face: Vector2 = view.tile_to_screen(golfer + golfer_facing) - view.tile_to_screen(golfer)
-	if golfer_anim == "idle" or not STRIPS.has(golfer_anim):
-		var idx := posmod(roundi(face.angle() / (PI / 4.0)), 8)
-		var tex: Texture2D = GOLFER[idx]
-		return {"depth": gs.y, "texture": tex, "rect": Rect2(gs - GOLFER_FEET, tex.get_size()),
-			"src": Rect2(Vector2.ZERO, tex.get_size())}
-	# Strips only have the four diagonals: SE, SW, NW, NE by screen quadrant.
-	var q := 0
-	if face.x < 0.0 and face.y >= 0.0:
-		q = 1
-	elif face.x < 0.0:
-		q = 2
-	elif face.y < 0.0:
-		q = 3
-	if face_viewer:
-		q = 1 if face.x < 0.0 else 0
-	var strip: Dictionary = STRIPS[golfer_anim]
-	var stex: Texture2D = strip.dirs[q]
-	var cell := float(stex.get_height())
-	var n := int(stex.get_width() / cell)
-	return {"depth": gs.y, "texture": stex, "rect": Rect2(gs - strip.feet, Vector2(cell, cell)),
-		"src": Rect2(clampi(golfer_frame, 0, n - 1) * cell, 0, cell, cell)}
+	var f := CharacterSprites.frame(CharacterSprites.load_set("golfer_a"), gs, face, golfer_anim, golfer_frame, face_viewer)
+	f.depth = gs.y
+	return f
 
 
 func _golfer_changed() -> void:
@@ -216,25 +156,29 @@ func _draw() -> void:
 
 
 func _draw_thought(anchor: Vector2) -> void:
+	draw_thought(self, anchor, thought, clampf(thought_time * 2.0, 0.0, 1.0))
+
+
+## Draws a thought bubble on any canvas item, its tail ending at anchor.
+static func draw_thought(ci: CanvasItem, anchor: Vector2, text: String, alpha: float) -> void:
 	var font := ThemeDB.fallback_font
 	var size := 11
-	var lines: PackedStringArray = _wrap(font, thought, size, 150.0)
+	var lines: PackedStringArray = _wrap(font, text, size, 150.0)
 	var lh := font.get_height(size)
 	var w := 0.0
 	for l in lines:
 		w = maxf(w, font.get_string_size(l, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x)
 	var box := Rect2(anchor + Vector2(-w * 0.5 - 6, -lh * lines.size() - 14), Vector2(w + 12, lh * lines.size() + 6))
-	var alpha := clampf(thought_time * 2.0, 0.0, 1.0)
 	var bg := Color(1, 1, 1, 0.92 * alpha)
 	var edge := Color(0.1, 0.1, 0.1, alpha)
-	draw_rect(box, bg)
-	draw_rect(box, edge, false, 1.0)
+	ci.draw_rect(box, bg)
+	ci.draw_rect(box, edge, false, 1.0)
 	# Little trail of circles down to the golfer's head, like a thought.
-	draw_circle(anchor + Vector2(0, -5), 2.5, bg)
-	draw_arc(anchor + Vector2(0, -5), 2.5, 0, TAU, 10, edge, 1.0)
-	draw_circle(anchor + Vector2(2, 0), 1.5, bg)
+	ci.draw_circle(anchor + Vector2(0, -5), 2.5, bg)
+	ci.draw_arc(anchor + Vector2(0, -5), 2.5, 0, TAU, 10, edge, 1.0)
+	ci.draw_circle(anchor + Vector2(2, 0), 1.5, bg)
 	for i in lines.size():
-		draw_string(font, box.position + Vector2(6, 3 + lh * (i + 1) - font.get_descent(size)),
+		ci.draw_string(font, box.position + Vector2(6, 3 + lh * (i + 1) - font.get_descent(size)),
 			lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color(0.1, 0.1, 0.1, alpha))
 
 

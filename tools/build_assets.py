@@ -72,5 +72,22 @@ def main(design, repo):
             shutil.copy(os.path.join(design, "characters", "golfer_a", name), os.path.join(out, name))
 
 
+def copy_extra_golfers(design, repo):
+    """Golfers b, c and d: 8-direction idles, 4-diagonal walks, and swing/putt strips where they exist."""
+    for g in ["golfer_b", "golfer_c", "golfer_d"]:
+        out = os.path.join(repo, "assets", "characters", g)
+        os.makedirs(out, exist_ok=True)
+        names = ["idle_%s.png" % d for d in GOLFER_DIRS] + ["walk_%s_strip.png" % d for d in DIAGONALS]
+        # Swing and putt strips, where the design folder has them already.
+        for kind in ["swing", "putt"]:
+            for d in DIAGONALS:
+                name = "%s_%s_strip.png" % (kind, d)
+                if os.path.exists(os.path.join(design, "characters", g, name)):
+                    names.append(name)
+        for name in names:
+            shutil.copy(os.path.join(design, "characters", g, name), os.path.join(out, name))
+
+
 if __name__ == "__main__":
     main(sys.argv[1], sys.argv[2])
+    copy_extra_golfers(sys.argv[1], sys.argv[2])

@@ -8,6 +8,7 @@ const Thoughts = preload("res://scripts/sim/thoughts.gd")
 const CourseView = preload("res://scripts/view/course_view.gd")
 const OverlayScript = preload("res://scripts/view/overlay.gd")
 const ObjectsLayer = preload("res://scripts/view/objects_layer.gd")
+const Crowd = preload("res://scripts/view/crowd.gd")
 const Scorecard = preload("res://scripts/ui/scorecard.gd")
 const Club = preload("res://scripts/sim/club.gd")
 const DayReport = preload("res://scripts/ui/day_report.gd")
@@ -29,6 +30,10 @@ var warned_money := false
 var view: Node2D
 var overlay: Node2D
 var objects: Node2D
+var crowd: Node2D
+## The report of the day being replayed, shown when the replay ends.
+var pending_report: Dictionary = {}
+var day_controls: HBoxContainer
 var camera: Camera2D
 var rng := RandomNumberGenerator.new()
 
@@ -70,6 +75,11 @@ func _ready() -> void:
 	overlay.objects = objects
 	add_child(overlay)
 	objects.setup(view, overlay)
+	crowd = Crowd.new()
+	add_child(crowd)
+	crowd.setup(view, objects)
+	objects.crowd = crowd
+	crowd.finished.connect(_on_day_replay_done)
 	camera = Camera2D.new()
 	camera.zoom = Vector2(1.6, 1.6)
 	add_child(camera)
@@ -185,6 +195,15 @@ func _build_ui() -> void:
 	club_row.add_child(fee)
 	club_row.add_child(VSeparator.new())
 	_add_button(club_row, "Open for a day", _on_open_day)
+	day_controls = HBoxContainer.new()
+	day_controls.visible = false
+	side.add_child(day_controls)
+	var speed_label := Label.new()
+	speed_label.text = "Speed"
+	day_controls.add_child(speed_label)
+	for sp in [1, 3, 10]:
+		_add_button(day_controls, "%dx" % sp, func() -> void: crowd.speed = sp)
+	_add_button(day_controls, "Skip to report", _skip_day_replay)
 	var sandbox_box := CheckBox.new()
 	sandbox_box.text = "Sandbox (free building)"
 	sandbox_box.focus_mode = Control.FOCUS_NONE
@@ -578,13 +597,37 @@ func _load_game() -> String:
 func _on_open_day() -> void:
 	if busy:
 		return
-	var report: Dictionary = club.simulate_day(course, rng)
-	_update_money()
+	overlay.clear()
+	var report: Dictionary = club.simulate_day(course, rng, true)
 	if report.closed:
+		_update_money()
 		_log("[color=orange]Day %d: closed. %s[/color]" % [report.day, report.reason])
-	else:
-		_log("\n[b]Day %d[/b]: %d golfers, profit %s$%d, reputation %.1f stars." % [
-			report.day, report.visitors, "+" if report.profit >= 0 else "-", absi(report.profit), report.reputation])
+		day_report.show_report(report)
+		return
+	# Watch the golfers play, then show the report.
+	busy = true
+	pending_report = report
+	day_controls.visible = true
+	_log("\n[b]Day %d[/b]: %d golfers are out on the course." % [report.day, report.visitors])
+	crowd.speed = 3.0
+	crowd.start(report, course)
+
+
+func _skip_day_replay() -> void:
+	crowd.stop()
+	_on_day_replay_done()
+
+
+func _on_day_replay_done() -> void:
+	if pending_report.is_empty():
+		return
+	var report := pending_report
+	pending_report = {}
+	busy = false
+	day_controls.visible = false
+	_update_money()
+	_log("Day %d over: profit %s$%d, reputation %.1f stars." % [
+		report.day, "+" if report.profit >= 0 else "-", absi(report.profit), report.reputation])
 	day_report.show_report(report)
 
 

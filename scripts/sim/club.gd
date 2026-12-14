@@ -21,7 +21,7 @@ const HISTORY_DAYS := 30
 ## The ROUGH entry is the clearing fee for turning anything back to rough.
 const BUILD_COST: Array = [2, 10, 40, 15, 40, 20, 12] # GUESS
 ## Daily upkeep per tile, in dollars, in T order. Summed as floats, then rounded.
-const UPKEEP: Array = [0.01, 0.25, 1.5, 0.2, 0.1, 0.05, 0.05] # GUESS
+const UPKEEP: Array = [0.01, 0.1, 0.8, 0.15, 0.05, 0.02, 0.03] # GUESS
 
 ## Potential arrivals per day before scaling. GUESS
 const BASE_ARRIVALS := 24.0
@@ -130,7 +130,9 @@ func playable_holes(course) -> Array:
 	return out
 
 
-func simulate_day(course, rng: RandomNumberGenerator) -> Dictionary:
+## keep_shots: also store every golfer's shots per hole in report.golfers[i].rounds
+## ([{hole, shots, thought, strokes, par}]), so the day can be replayed on screen.
+func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) -> Dictionary:
 	var upkeep := daily_upkeep(course)
 	var report := {
 		"day": day, "closed": false, "reason": "", "visitors": 0, "turned_away": 0,
@@ -183,7 +185,11 @@ func simulate_day(course, rng: RandomNumberGenerator) -> Dictionary:
 			course.current = open[hi]
 			var r := sim.play(course, rng)
 			var f := Thoughts.summarize(r)
-			row.append({"strokes": r.strokes, "par": r.par, "facts": f, "thought": Thoughts.hole_thought(r, rng)})
+			var entry := {"strokes": r.strokes, "par": r.par, "facts": f, "thought": Thoughts.hole_thought(r, rng)}
+			if keep_shots:
+				entry.shots = r.shots
+				entry.hole = open[hi]
+			row.append(entry)
 		results.append(row)
 	course.current = saved_current
 
@@ -232,10 +238,17 @@ func simulate_day(course, rng: RandomNumberGenerator) -> Dictionary:
 		var sat := clampf(START_SATISFACTION + pts_sum / n_holes * HOLE_POINTS_SCALE + price_term, 0.0, 100.0)
 		sat_total += sat
 		_add(feed, course_comment(sat, g.price_ratio))
-		report.golfers.append({
+		var golfer_report := {
 			"name": g.name, "type": g.type, "total": total, "par_total": par_total,
 			"satisfaction": roundi(sat),
-		})
+		}
+		if keep_shots:
+			var rounds: Array = []
+			for h in results[p]:
+				rounds.append({"hole": h.hole, "shots": h.shots, "thought": h.thought,
+					"strokes": h.strokes, "par": h.par})
+			golfer_report.rounds = rounds
+		report.golfers.append(golfer_report)
 
 	report.visitors = players.size()
 	report.avg_satisfaction = sat_total / players.size() if players.size() > 0 else 0.0
