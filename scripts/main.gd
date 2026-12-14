@@ -16,6 +16,11 @@ const DayReport = preload("res://scripts/ui/day_report.gd")
 const PixelTheme = preload("res://scripts/ui/pixel_theme.gd")
 const Buildings = preload("res://scripts/sim/buildings.gd")
 const Goals = preload("res://scripts/sim/goals.gd")
+const PlayMode = preload("res://scripts/play/play_mode.gd")
+const Audio = preload("res://scripts/audio.gd")
+const Settings = preload("res://scripts/settings.gd")
+const Menus = preload("res://scripts/ui/menus.gd")
+const Tutorial = preload("res://scripts/ui/tutorial.gd")
 ## Toolbar icons, in tool order (terrains, then tee and cup).
 const TOOL_ICONS := [
 	preload("res://assets/ui/icon_rough.png"), preload("res://assets/ui/icon_fairway.png"),
@@ -27,6 +32,8 @@ const TOOL_ICONS := [
 	preload("res://assets/ui/icon_level.png"),
 ]
 
+const ICON_MUSIC_ON = preload("res://assets/ui/icon_music_on.png")
+const ICON_MUSIC_OFF = preload("res://assets/ui/icon_music_off.png")
 const TOOL_TEE := 7
 const TOOL_CUP := 8
 const TOOL_BUILD := 9
@@ -36,10 +43,13 @@ const TOOL_RAISE := 10
 const TOOL_LOWER := 11
 const TOOL_LEVEL := 12
 const PAN_SPEED := 700.0
-const SAVE_PATH := "user://course.json"
+## Saves made before save slots; slot 1 falls back to it.
+const LEGACY_SAVE_PATH := "user://course.json"
+const SLOT_PATH := "user://slot_%d.json"
 const SIM_COUNT := 50
-## Screen area the side panel, toolbar and scorecard leave free for the course.
-const VIEW_FREE := Rect2(0, 40, 1125, 605)
+## Width of the side panel on the right, and the room the scorecard needs at the bottom.
+const SIDE_W := 270.0
+const SCORECARD_H := 148.0
 
 var course = CourseData.new()
 var club = Club.new()
@@ -87,10 +97,33 @@ var staff_boxes := {} # STAFF id -> SpinBox
 var dues_box: SpinBox
 ## Height the Level tool drags the ground to (-1 until the drag starts).
 var level_height := -1
+## Brush strokes: the last cell painted, so a fast drag fills the gap between
+## mouse positions, and the grid corners already raised or lowered this stroke
+## (each moves one step per stroke, however often the brush passes).
+var last_stroke_cell := Vector2i(-9999, -9999)
+var stroke_vertices := {}
+## Shift+drag with a ground tool fills a rectangle: where it started, or (-1, -1).
+var rect_start := Vector2i(-1, -1)
+var brush_opt: OptionButton
+const MAX_BRUSH := 6
 ## True while a sample course or save is being loaded, so goals aren't paid for it.
 var suppress_goals := false
 var goals_dialog: AcceptDialog
 var day_report: AcceptDialog
+## Playing the course yourself, as one of the pros.
+var play: Node2D
+## Sound effects, ambience and music.
+var sfx: Node
+## The building and club side panel (hidden while playing yourself).
+var side_panel: PanelContainer
+var top_bar: PanelContainer
+var ui_layer: CanvasLayer
+var music_button: Button
+var settings = Settings.new()
+var menus: CanvasLayer
+var tutorial: PanelContainer
+## Save slot this course was loaded from or last saved to (0 = none yet).
+var current_slot := 0
 
 
 func _ready() -> void:
@@ -111,22 +144,86 @@ func _ready() -> void:
 	crowd.setup(view, objects)
 	objects.crowd = crowd
 	crowd.finished.connect(_on_day_replay_done)
+	sfx = Audio.new()
+	add_child(sfx)
+	play = PlayMode.new()
+	play.host = self
+	add_child(play)
 	camera = Camera2D.new()
 	camera.zoom = Vector2(1.6, 1.6)
 	add_child(camera)
 	camera.make_current()
 	course.changed.connect(_on_course_changed)
 	_build_ui()
+	settings.load_file()
+	settings.apply_window()
+	sfx.set_volume("Music", settings.music)
+	sfx.set_volume("SFX", settings.sfx)
+	sfx.set_volume("Ambience", settings.ambience)
+	tutorial = Tutorial.new()
+	tutorial.host = self
+	ui_layer.add_child(tutorial)
+	tutorial.finished.connect(func() -> void:
+		settings.tutorial_done = true
+		settings.save_file())
+	menus = Menus.new()
+	menus.host = self
+	menus.settings = settings
+	add_child(menus)
+	# The 9-hole sample sits behind the title screen.
 	suppress_goals = true
-	course.build_sample_course()
+	course.build_sample_nine()
 	Goals.mark_met_without_reward(club, course)
 	suppress_goals = false
 	_focus_hole(0, false)
-	_log("[b]Welcome![/b] Paint terrain, place tees and cups, then press [b]Play round[/b].")
-	_log("Q and E rotate the view.")
-	_log("Set a green fee and press [b]Open for a day[/b] to let the public play. Building costs money unless Sandbox is on.")
-	_log("Play wears the greens: keep enough greenskeepers. [b]Goals[/b] (top bar) suggests what to aim for.")
 	_update_money()
+	menus.open_title()
+
+
+## Starts a fresh game: "blank" (an empty map) or "nine" (the 9-hole sample).
+func new_game(kind: String) -> void:
+	if play.active:
+		play.quit()
+	club = Club.new()
+	_sync_club_ui()
+	suppress_goals = true
+	if kind == "nine":
+		course.build_sample_nine()
+	else:
+		course.clear()
+	Goals.mark_met_without_reward(club, course)
+	suppress_goals = false
+	undo_stack.clear()
+	current_slot = 0
+	overlay.clear()
+	log_label.clear()
+	_log("[b]Welcome![/b] Paint terrain, place tees and cups, then press [b]Play round[/b].")
+	_log("Press [b]P[/b] to take a pro out and play the course yourself. [b]F1[/b] lists every control, [b]Esc[/b] opens the menu.")
+	_log("Set a green fee and press [b]Open for a day[/b] to let the public play. [b]Goals[/b] (top bar) suggests what to aim for.")
+	_update_money()
+	_refresh_panels()
+	view.queue_redraw()
+	_focus_hole(0, false)
+	if kind == "blank" and not settings.tutorial_done:
+		start_tutorial()
+
+
+func _toggle_music() -> void:
+	var on: bool = sfx.toggle_music()
+	music_button.icon = ICON_MUSIC_ON if on else ICON_MUSIC_OFF
+	_log("Music %s (M)." % ("on" if on else "off"))
+
+
+func start_tutorial() -> void:
+	tutorial.start()
+
+
+## Fee, dues and staff boxes show the club's values (after a new game or a load).
+func _sync_club_ui() -> void:
+	fee_box.set_value_no_signal(club.green_fee_per_hole)
+	for id in staff_boxes:
+		staff_boxes[id].set_value_no_signal(club.staff.get(id, 0))
+	dues_box.set_value_no_signal(club.membership_dues)
 
 
 # --- UI ----------------------------------------------------------------------
@@ -134,9 +231,11 @@ func _ready() -> void:
 func _build_ui() -> void:
 	get_tree().root.theme = PixelTheme.make()
 	var layer := CanvasLayer.new()
+	ui_layer = layer
 	add_child(layer)
 
 	var top := PanelContainer.new()
+	top_bar = top
 	top.custom_minimum_size = Vector2(1400, 0)
 	layer.add_child(top)
 	var bar := HBoxContainer.new()
@@ -165,6 +264,9 @@ func _build_ui() -> void:
 
 	var build_opt := OptionButton.new()
 	build_opt.focus_mode = Control.FOCUS_NONE
+	build_opt.fit_to_longest_item = false
+	build_opt.clip_text = true
+	build_opt.custom_minimum_size.x = 150
 	for id in Buildings.ORDER:
 		build_opt.add_item("%s $%d" % [Buildings.TYPES[id].name, Buildings.TYPES[id].cost])
 	build_opt.item_selected.connect(func(idx: int) -> void:
@@ -172,11 +274,19 @@ func _build_ui() -> void:
 		_select_tool(TOOL_BUILD))
 	bar.add_child(build_opt)
 	bar.add_child(VSeparator.new())
-	var brush_opt := OptionButton.new()
+	brush_opt = OptionButton.new()
 	brush_opt.focus_mode = Control.FOCUS_NONE
-	for s in [1, 2, 3]:
+	brush_opt.fit_to_longest_item = false
+	brush_opt.custom_minimum_size.x = 92
+	brush_opt.tooltip_text = "Brush size (- and = keys). Shift+drag fills a rectangle."
+	for s in range(1, MAX_BRUSH + 1):
 		brush_opt.add_item("Brush %d" % s)
 	brush_opt.item_selected.connect(func(idx: int) -> void: brush = idx + 1)
+	var brush_icon := TextureRect.new()
+	brush_icon.texture = preload("res://assets/ui/icon_brush_size.png")
+	brush_icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	brush_icon.tooltip_text = brush_opt.tooltip_text
+	bar.add_child(brush_icon)
 	bar.add_child(brush_opt)
 	bar.add_child(VSeparator.new())
 	_add_icon_button(bar, preload("res://assets/ui/icon_rotate_left.png"), "Rotate left (Q)", _rotate.bind(-1))
@@ -185,11 +295,24 @@ func _build_ui() -> void:
 	bar.add_child(VSeparator.new())
 	money_label = Label.new()
 	bar.add_child(money_label)
+	money_label.tooltip_text = "Money, reputation (stars out of 5) and the day"
+	money_label.mouse_filter = Control.MOUSE_FILTER_STOP
 	bar.add_child(VSeparator.new())
 	_add_button(bar, "Goals", _show_goals)
+	music_button = Button.new()
+	music_button.icon = ICON_MUSIC_ON
+	music_button.tooltip_text = "Music on / off (M)"
+	music_button.focus_mode = Control.FOCUS_NONE
+	music_button.pressed.connect(_toggle_music)
+	bar.add_child(music_button)
+	_add_icon_button(bar, preload("res://assets/ui/icon_help.png"), "Controls (F1)", func() -> void: menus.toggle_help())
+	_add_icon_button(bar, preload("res://assets/ui/icon_menu.png"), "Menu: save, load, settings (Esc)", func() -> void:
+		if not busy:
+			menus.open_pause())
 
 	# Side panel.
 	var side_bg := PanelContainer.new()
+	side_panel = side_bg
 	side_bg.position = Vector2(1130, 44)
 	side_bg.custom_minimum_size = Vector2(266, 600)
 	layer.add_child(side_bg)
@@ -229,14 +352,20 @@ func _build_ui() -> void:
 		sample_menu.popup())
 	course_row.add_child(sample_button)
 	_add_button(course_row, "Clear", _on_clear)
-	_add_button(course_row, "Save", _on_save)
-	_add_button(course_row, "Load", _on_load)
+	_add_button(course_row, "Save", func() -> void: menus.open_slots("save"))
+	_add_button(course_row, "Load", func() -> void:
+		if not busy:
+			menus.open_slots("load"))
 
 	var play_row := HBoxContainer.new()
 	side.add_child(play_row)
 	_add_button(play_row, "Play hole", _on_play_hole)
 	_add_button(play_row, "Play round", _on_play_round)
 	_add_button(play_row, "Sim %d" % SIM_COUNT, _on_sim_many)
+	var you_row := HBoxContainer.new()
+	side.add_child(you_row)
+	_add_button(you_row, "Play it yourself (P)", _on_play_yourself)
+	(you_row.get_child(0) as Button).icon = preload("res://assets/ui/icon_play.png")
 
 	var club_row := HBoxContainer.new()
 	side.add_child(club_row)
@@ -349,7 +478,7 @@ func _build_ui() -> void:
 	side.add_child(log_label)
 
 	var help := Label.new()
-	help.text = "Keys 1-9, 0: tools   R: turn building\nLeft drag: paint / place   Right drag: erase\nMiddle drag or WASD: pan   Wheel: zoom\nQ / E: rotate   Ctrl+Z: undo   Space: play hole\n] / [: raise / lower ground   \\: level ground"
+	help.text = "Keys 1-9, 0: tools   R: turn building\nLeft drag: paint / place   Right drag: erase\nShift+drag: fill a rectangle   - / =: brush size\nMiddle drag or WASD: pan   Wheel: zoom\nQ / E: rotate   Ctrl+Z: undo   Space: play hole\n] / [: raise / lower ground   \\: level ground\nP: play it yourself   M: music on/off"
 	help.add_theme_font_size_override("font_size", 11)
 	help.modulate = Color(1, 1, 1, 0.7)
 	side.add_child(help)
@@ -360,6 +489,29 @@ func _build_ui() -> void:
 	scorecard = Scorecard.new()
 	scorecard.position = Vector2(4, 652)
 	layer.add_child(scorecard)
+	get_viewport().size_changed.connect(_layout)
+	_layout.call_deferred()
+
+
+## Screen area the side panel, toolbar and scorecard leave free for the course.
+func view_free() -> Rect2:
+	var vp := get_viewport_rect().size
+	return Rect2(0, 40, maxf(200.0, vp.x - SIDE_W - 5.0), maxf(200.0, vp.y - 40.0 - SCORECARD_H - 7.0))
+
+
+## Keeps the panels at the window's edges when it is resized or maximized.
+func _layout() -> void:
+	var vp := get_viewport_rect().size
+	top_bar.custom_minimum_size.x = vp.x
+	top_bar.size.x = vp.x
+	side_panel.position = Vector2(vp.x - SIDE_W, 44)
+	side_panel.custom_minimum_size.y = vp.y - 50.0
+	side_panel.size.y = vp.y - 50.0
+	scorecard.position = Vector2(4, vp.y - SCORECARD_H)
+	if play != null:
+		play.layout(vp)
+	if tutorial != null and tutorial.visible:
+		tutorial._place()
 
 
 func _swatch(c: Color) -> Texture2D:
@@ -410,6 +562,8 @@ func _on_course_changed() -> void:
 	_refresh_panels()
 	if not suppress_goals and not busy:
 		_check_goals({})
+	if tutorial != null:
+		tutorial.check()
 
 
 func _refresh_panels() -> void:
@@ -443,9 +597,9 @@ func _refresh_panels() -> void:
 func _update_money() -> void:
 	if money_label == null:
 		return
-	var cost_note := "  (sandbox: building is free)" if sandbox else ""
-	var members := "   %d members" % club.members.size() if club.membership_dues > 0 or not club.members.is_empty() else ""
-	money_label.text = "%s   %s %.1f stars   Day %d%s%s" % [
+	var cost_note := "  Sandbox" if sandbox else ""
+	var members := "  %d members" % club.members.size() if club.membership_dues > 0 or not club.members.is_empty() else ""
+	money_label.text = "%s  %s %.1f  Day %d%s%s" % [
 		DayReport.money_text(club.money), DayReport.stars(club.reputation), club.reputation, club.day, members, cost_note]
 
 
@@ -462,7 +616,10 @@ func _rotate(dir: int) -> void:
 		# A focus move was under way: redo it for the new view instead.
 		camera_tween.kill()
 		view.rotation_steps += dir
-		_focus_hole(course.current, false)
+		if play.active:
+			play.reframe(false)
+		else:
+			_focus_hole(course.current, false)
 	else:
 		var center_tile: Vector2 = view.screen_to_tile(camera.position)
 		view.rotation_steps += dir
@@ -472,21 +629,32 @@ func _rotate(dir: int) -> void:
 
 ## Centre the camera between the tee and cup of hole i.
 func _focus_hole(i: int, smooth: bool = true) -> void:
-	var target: Vector2
-	var zoom := 1.0
 	if course.hole_ready(i):
 		var h: Dictionary = course.holes[i]
-		var a: Vector2 = view.tile_to_screen(course.cell_center(h.tee))
-		var b: Vector2 = view.tile_to_screen(course.cell_center(h.cup))
-		target = (a + b) * 0.5
-		# Fit the hole, with a margin, into the part of the screen the panels leave free.
-		var extent := (a - b).abs() + Vector2(160, 140)
-		zoom = clampf(minf(VIEW_FREE.size.x / extent.x, VIEW_FREE.size.y / extent.y), 0.7, 2.0)
+		await frame_tiles(course.cell_center(h.tee), course.cell_center(h.cup), smooth)
 	else:
-		target = view.map_center_screen()
-	# Offset so the hole sits in the middle of the free area, not under the side panel.
+		await _move_camera(view.map_center_screen(), 1.0, smooth)
+
+
+## Centre the camera on the map points a and b, zoomed to fit both (up to max_zoom).
+func frame_tiles(a_tile: Vector2, b_tile: Vector2, smooth: bool = true, max_zoom: float = 2.0) -> void:
+	var a: Vector2 = view.tile_to_screen(a_tile)
+	var b: Vector2 = view.tile_to_screen(b_tile)
+	# Fit both, with a margin, into the part of the screen the panels leave free.
+	var extent := (a - b).abs() + Vector2(160, 140)
+	var zoom := clampf(minf(view_free().size.x / extent.x, view_free().size.y / extent.y), 0.7, max_zoom)
+	await _move_camera((a + b) * 0.5, zoom, smooth)
+
+
+## Camera position that puts world point p in the middle of the free screen area.
+func camera_target_for(p: Vector2, zoom: float) -> Vector2:
 	var screen_mid := get_viewport_rect().size * 0.5
-	target -= (VIEW_FREE.get_center() - screen_mid) / zoom
+	return p - (view_free().get_center() - screen_mid) / zoom
+
+
+func _move_camera(target: Vector2, zoom: float, smooth: bool) -> void:
+	# Offset so the point sits in the middle of the free area, not under the side panel.
+	target = camera_target_for(target, zoom)
 	if camera_tween != null and camera_tween.is_valid():
 		camera_tween.kill()
 	if smooth:
@@ -532,25 +700,51 @@ func _on_remove_hole() -> void:
 # --- Input -------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	if menus != null and menus.is_open():
+		return
 	if get_viewport().gui_get_focus_owner() is LineEdit:
 		return # typing a fee, not panning
 	var move := Vector2.ZERO
-	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+	# While playing yourself, W and S change clubs: only the arrow keys pan.
+	var wasd: bool = not play.active
+	if (wasd and Input.is_key_pressed(KEY_A)) or Input.is_key_pressed(KEY_LEFT):
 		move.x -= 1
-	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+	if (wasd and Input.is_key_pressed(KEY_D)) or Input.is_key_pressed(KEY_RIGHT):
 		move.x += 1
-	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+	if (wasd and Input.is_key_pressed(KEY_W)) or Input.is_key_pressed(KEY_UP):
 		move.y -= 1
-	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+	if (wasd and Input.is_key_pressed(KEY_S)) or Input.is_key_pressed(KEY_DOWN):
 		move.y += 1
 	if move != Vector2.ZERO:
 		camera.position += move.normalized() * PAN_SPEED * delta / camera.zoom.x
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F1:
+		menus.toggle_help()
+		return
+	if menus.is_open():
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			menus.back()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and not play.active:
+		if not busy:
+			menus.open_pause()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_S and event.ctrl_pressed:
+		_quick_save()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M:
+		_toggle_music()
+		return
+	if play.active:
+		_play_mode_input(event)
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k: int = event.keycode
-		if k == KEY_Z and event.ctrl_pressed:
+		if k == KEY_P:
+			_on_play_yourself()
+		elif k == KEY_Z and event.ctrl_pressed:
 			_undo()
 		elif k >= KEY_1 and k <= KEY_9:
 			_select_tool(k - KEY_1)
@@ -562,6 +756,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			_select_tool(TOOL_LOWER)
 		elif k == KEY_BACKSLASH:
 			_select_tool(TOOL_LEVEL)
+		elif k == KEY_MINUS or k == KEY_EQUAL or k == KEY_KP_SUBTRACT or k == KEY_KP_ADD:
+			var up_size := k == KEY_EQUAL or k == KEY_KP_ADD
+			brush = clampi(brush + (1 if up_size else -1), 1, MAX_BRUSH)
+			brush_opt.select(brush - 1)
+			_update_hover()
 		elif k == KEY_R:
 			build_facing = (build_facing + 1) % 4
 			_update_hover()
@@ -590,16 +789,24 @@ func _unhandled_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_MIDDLE:
 				panning = mb.pressed
 			MOUSE_BUTTON_LEFT:
+				if _rect_button(mb, false):
+					return
 				painting = mb.pressed
 				erasing = false
 				level_height = -1
+				_start_stroke()
 				if mb.pressed:
 					_push_undo()
 					_apply_at_mouse()
+					if current_tool != TOOL_BUILD and not busy:
+						sfx.play("build_place", -4.0)
 			MOUSE_BUTTON_RIGHT:
+				if _rect_button(mb, true):
+					return
 				painting = mb.pressed
 				erasing = true
 				level_height = -1
+				_start_stroke()
 				if mb.pressed:
 					_push_undo()
 					_apply_at_mouse()
@@ -612,9 +819,75 @@ func _unhandled_input(event: InputEvent) -> void:
 		_update_hover()
 
 
+## While playing yourself: the round gets the input first; the camera keeps
+## rotate, zoom and middle-drag pan.
+func _play_mode_input(event: InputEvent) -> void:
+	if play.handle_input(event):
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_Q:
+			_rotate(-1)
+		elif event.keycode == KEY_E:
+			_rotate(1)
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		match mb.button_index:
+			MOUSE_BUTTON_WHEEL_UP:
+				if mb.pressed:
+					camera.zoom = (camera.zoom * 1.1).clamp(Vector2(0.5, 0.5), Vector2(4, 4))
+			MOUSE_BUTTON_WHEEL_DOWN:
+				if mb.pressed:
+					camera.zoom = (camera.zoom / 1.1).clamp(Vector2(0.5, 0.5), Vector2(4, 4))
+			MOUSE_BUTTON_MIDDLE:
+				panning = mb.pressed
+	elif event is InputEventMouseMotion and panning:
+		camera.position -= (event as InputEventMouseMotion).relative / camera.zoom.x
+
+
+func _start_stroke() -> void:
+	last_stroke_cell = Vector2i(-9999, -9999)
+	stroke_vertices.clear()
+
+
+## Shift+drag with a terrain tool: press marks one corner, release fills the
+## rectangle (right button fills with rough). Returns true when it took the click.
+func _rect_button(mb: InputEventMouseButton, erase: bool) -> bool:
+	var cell: Vector2i = view.screen_to_cell(view.get_local_mouse_position())
+	if mb.pressed:
+		if not mb.shift_pressed or busy or current_tool >= TOOL_TEE or not course.in_bounds(cell):
+			return false
+		rect_start = cell
+		painting = false
+		_update_hover()
+		return true
+	if rect_start == Vector2i(-1, -1):
+		return false
+	var cells := _rect_cells(rect_start, cell)
+	rect_start = Vector2i(-1, -1)
+	_push_undo()
+	_paint_cells_paid(cells, T.ROUGH if erase else current_tool)
+	sfx.play("build_place", -4.0)
+	overlay.clear()
+	_update_hover()
+	return true
+
+
+func _rect_cells(a: Vector2i, b: Vector2i) -> Array:
+	var out: Array = []
+	for y in range(mini(a.y, b.y), maxi(a.y, b.y) + 1):
+		for x in range(mini(a.x, b.x), maxi(a.x, b.x) + 1):
+			if course.in_bounds(Vector2i(x, y)):
+				out.append(Vector2i(x, y))
+	return out
+
+
 ## Paint the brush at cell with terrain t, paying for it unless in sandbox mode.
 func _paint_paid(cell: Vector2i, t: int) -> void:
-	var cells: Array = course.cells_in_brush(cell, brush - 1)
+	_paint_cells_paid(course.cells_in_brush(cell, brush - 1), t)
+
+
+## Paint these cells with terrain t, paying for it unless in sandbox mode.
+func _paint_cells_paid(cells: Array, t: int) -> void:
 	if not sandbox:
 		var cost: int = club.paint_cost(course, cells, t)
 		if cost > 0 and not club.try_spend(cost):
@@ -639,8 +912,12 @@ func _shape_ground(cell: Vector2i) -> void:
 		steps = course.level_cells(cells, level_height)
 	else:
 		var up := (current_tool == TOOL_RAISE) != erasing
-		steps = course.raise_cells(cells, 1 if up else -1)
-		painting = false # one step per click
+		var fresh: Array = []
+		for v in CourseData.corners_of(cells):
+			if not stroke_vertices.has(v):
+				stroke_vertices[v] = true
+				fresh.append(v)
+		steps = course.raise_vertices(fresh, 1 if up else -1)
 	if steps == 0:
 		return
 	var touched_building := false
@@ -672,6 +949,7 @@ func _place_building(cell: Vector2i) -> void:
 		_log("[color=orange]A %s costs $%d.[/color]" % [Buildings.TYPES[build_type].name, cost])
 		return
 	course.add_building(build_type, cell, build_facing, 0 if sandbox else cost)
+	sfx.play("build_place")
 	_update_money()
 
 
@@ -680,6 +958,7 @@ func _remove_building_at(cell: Vector2i) -> void:
 	if i == -1:
 		return
 	var b: Dictionary = course.remove_building(i)
+	sfx.play("demolish")
 	club.money += roundi(b.get("paid", 0) * Buildings.REFUND_SHARE)
 	_update_money()
 
@@ -727,6 +1006,10 @@ func _update_hover() -> void:
 	if not objects.ghost.is_empty():
 		objects.ghost = {}
 		objects.queue_redraw()
+	if rect_start != Vector2i(-1, -1):
+		var rc: Color = T.COLORS[current_tool] if current_tool < TOOL_TEE else Color.WHITE
+		overlay.set_hover(_rect_cells(rect_start, cell), rc.lightened(0.4))
+		return
 	var cells: Array = []
 	var r := 0 if current_tool >= TOOL_TEE and current_tool < TOOL_RAISE else brush - 1
 	for dy in range(-r, r + 1):
@@ -745,6 +1028,25 @@ func _apply_at_mouse() -> void:
 	var cell: Vector2i = view.screen_to_cell(view.get_local_mouse_position())
 	if not course.in_bounds(cell):
 		return
+	var brushing := current_tool < TOOL_TEE or current_tool >= TOOL_RAISE
+	if brushing and last_stroke_cell.x > -9999 and last_stroke_cell != cell:
+		# A fast drag skips cells between mouse events: fill in the line between.
+		var from := Vector2(last_stroke_cell)
+		var to := Vector2(cell)
+		var n := ceili(from.distance_to(to))
+		for i in range(1, n):
+			var c := Vector2i(from.lerp(to, float(i) / n).round())
+			if c != last_stroke_cell and c != cell:
+				_apply_cell(c)
+				if not painting:
+					return
+	elif brushing and last_stroke_cell == cell and current_tool < TOOL_RAISE:
+		return # same cell again: nothing new to paint
+	last_stroke_cell = cell
+	_apply_cell(cell)
+
+
+func _apply_cell(cell: Vector2i) -> void:
 	if current_tool == TOOL_BUILD:
 		painting = false
 		if erasing:
@@ -794,19 +1096,55 @@ func _on_clear() -> void:
 	overlay.clear()
 
 
-func _on_save() -> void:
-	var err := _save_game()
+func slot_path(n: int) -> String:
+	return SLOT_PATH % n
+
+
+func _slot_file(n: int) -> String:
+	var p := slot_path(n)
+	if not FileAccess.file_exists(p) and n == 1 and FileAccess.file_exists(LEGACY_SAVE_PATH):
+		return LEGACY_SAVE_PATH
+	return p
+
+
+func slot_exists(n: int) -> bool:
+	return FileAccess.file_exists(_slot_file(n))
+
+
+## {name, holes, day, money_text, saved} for a save slot, or {} when it's empty.
+func slot_info(n: int) -> Dictionary:
+	if not slot_exists(n):
+		return {}
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(_slot_file(n)))
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return {"name": "(unreadable save)"}
+	var meta: Dictionary = parsed.get("meta", {})
+	var c: Dictionary = parsed.get("course", parsed)
+	var cl: Dictionary = parsed.get("club", {})
+	return {
+		"name": meta.get("name", "Course"),
+		"holes": int(meta.get("holes", (c.get("holes", []) as Array).size())),
+		"day": int(cl.get("day", 1)),
+		"money_text": DayReport.money_text(int(cl.get("money", Club.START_MONEY))),
+		"saved": meta.get("saved", "before slots"),
+	}
+
+
+func save_slot(n: int) -> String:
+	var err := _save_game(slot_path(n))
 	if err == "":
-		_log("Course saved.")
-	else:
-		_log("[color=orange]Could not save: %s[/color]" % err)
+		current_slot = n
+		settings.last_slot = n
+		settings.save_file()
+		_log("Saved to slot %d." % n)
+	return err
 
 
-func _on_load() -> void:
-	if busy:
-		return
+func load_slot(n: int) -> String:
+	if play.active:
+		play.quit()
 	suppress_goals = true
-	var err := _load_game()
+	var err := _load_game(_slot_file(n))
 	if err == "" and club.goals_backfill:
 		Goals.mark_met_without_reward(club, course, false)
 		club.goals_backfill = false
@@ -815,26 +1153,44 @@ func _on_load() -> void:
 		# A loaded game has its own money and day, so earlier edits can't be undone.
 		undo_stack.clear()
 		overlay.clear()
-		_log("Course loaded (%d holes)." % course.hole_count())
+		current_slot = n
+		settings.last_slot = n
+		settings.save_file()
+		_log("Loaded slot %d (%d holes)." % [n, course.hole_count()])
+		view.queue_redraw()
 		_focus_hole(0)
+	return err
+
+
+## Ctrl+S: save to the slot in use, or pick one.
+func _quick_save() -> void:
+	if current_slot > 0:
+		var err := save_slot(current_slot)
+		if err != "":
+			_log("[color=orange]Could not save: %s[/color]" % err)
 	else:
-		_log("[color=orange]Could not load: %s[/color]" % err)
+		menus.open_slots("save")
 
 
-## Saves course and club together: {"course": ..., "club": ...}.
-func _save_game() -> String:
-	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+## Saves course and club together: {"meta": ..., "course": ..., "club": ...}.
+func _save_game(path: String) -> String:
+	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
 		return error_string(FileAccess.get_open_error())
-	f.store_string(JSON.stringify({"course": course.to_dict(), "club": club.to_dict()}, "\t"))
+	var meta := {
+		"name": "%d-hole course" % course.hole_count(),
+		"holes": course.hole_count(),
+		"saved": Time.get_datetime_string_from_system(false, true),
+	}
+	f.store_string(JSON.stringify({"meta": meta, "course": course.to_dict(), "club": club.to_dict()}, "\t"))
 	return ""
 
 
 ## Loads a save made by _save_game, or an older course-only save.
-func _load_game() -> String:
-	if not FileAccess.file_exists(SAVE_PATH):
+func _load_game(path: String) -> String:
+	if not FileAccess.file_exists(path):
 		return "no saved course yet"
-	var parsed = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return "save file is not valid JSON"
 	if not parsed.has("course"):
@@ -844,10 +1200,7 @@ func _load_game() -> String:
 	var err: String = course.from_dict(parsed.course)
 	if err == "" and parsed.has("club"):
 		err = club.from_dict(parsed.club)
-		fee_box.set_value_no_signal(club.green_fee_per_hole)
-		for id in staff_boxes:
-			staff_boxes[id].set_value_no_signal(club.staff.get(id, 0))
-		dues_box.set_value_no_signal(club.membership_dues)
+		_sync_club_ui()
 	_update_money()
 	return err
 
@@ -956,6 +1309,8 @@ func _on_day_replay_done() -> void:
 	_refresh_panels()
 	view.queue_redraw() # condition changed: show wear
 	report.goals = _check_goals(report)
+	if report.profit > 0:
+		sfx.play("cash_register")
 	_log("Day %d over: profit %s$%d, reputation %.1f stars." % [
 		report.day, "+" if report.profit >= 0 else "-", absi(report.profit), report.reputation])
 	day_report.show_report(report)
@@ -969,12 +1324,27 @@ func _check_hole(i: int) -> bool:
 	return true
 
 
+func _on_play_yourself() -> void:
+	if busy:
+		return
+	var any := false
+	for i in course.hole_count():
+		if course.hole_ready(i) and course.hole_problem(i) == "":
+			any = true
+	if not any:
+		_log("[color=orange]Finish a hole (tee and cup) before playing it.[/color]")
+		return
+	play.choose_pro()
+	tutorial.check("played")
+
+
 func _on_play_hole() -> void:
 	if busy or not _check_hole(course.current):
 		return
 	busy = true
 	await _play_animated(course.current)
 	busy = false
+	tutorial.check("played")
 
 
 func _on_play_round() -> void:
@@ -1007,6 +1377,7 @@ func _on_play_round() -> void:
 ## One golfer plays hole i with animation, then shares a thought.
 func _play_animated(i: int) -> void:
 	overlay.clear()
+	overlay.character = "golfer_a"
 	var sim = GolferSim.new()
 	sim.skill = skill
 	course.current = i
@@ -1060,24 +1431,51 @@ func _animate_shot(shot: Dictionary) -> void:
 	var anim := "putt" if putt else "swing"
 	var frames: int = overlay.strip_length(anim)
 	var impact := 3 if putt else 4 # frame where the club meets the ball
+	if not putt:
+		# The sound's strike lands about 0.27 s in; the club meets the ball after 5 frames.
+		var whoosh := "swing_driver" if shot.club in ["Driver", "3 Wood"] else "swing_iron"
+		get_tree().create_timer(maxf(0.0, (impact + 1) * 0.08 - 0.27)).timeout.connect(sfx.play.bind(whoosh))
 	await _play_frames(anim, 0, impact, 0.08)
+	if putt:
+		sfx.play("putt_tap")
 	_play_frames(anim, impact + 1, frames - 1, 0.08) # follow-through runs while the ball flies
 
 	var tw := create_tween()
 	var carry := from.distance_to(land)
-	if putt:
+	if putt and shot.has("path"):
+		# A rolled putt: follow its real path (one point per physics step) at real speed.
+		var path: PackedVector2Array = shot.path
+		var dt: float = shot.get("path_dt", 1.0 / 60.0)
+		var dur := dt * maxi(1, path.size() - 1)
+		tw.tween_method(_set_ball_on_path.bind(path, dt), 0.0, dur, dur)
+		await tw.finished
+		overlay.add_trail(from, shot.rest, shot.rest, shot.penalty > 0)
+		if shot.holed:
+			sfx.play("ball_in_cup")
+		if shot.penalty > 0:
+			sfx.play("ball_splash")
+			overlay.show_splash(path[path.size() - 1])
+			overlay.show_ball = false
+			await get_tree().create_timer(0.6).timeout
+			overlay.set_ball(rest, 0.0)
+	elif putt:
 		tw.tween_method(func(t: float) -> void: overlay.set_ball(from.lerp(rest, ease(t, 0.4)), 0.0),
 			0.0, 1.0, 0.4 + from.distance_to(rest) * 1.5)
 		await tw.finished
 		overlay.add_trail(from, rest, rest, false)
+		if shot.holed:
+			sfx.play("ball_in_cup")
 	else:
-		var peak := clampf(carry * 0.3, 0.3, 5.0)
+		var peak := clampf(carry * shot.get("loft", 0.3), 0.3, 5.0)
 		tw.tween_method(func(t: float) -> void: overlay.set_ball(from.lerp(land, t), sin(PI * t) * peak),
 			0.0, 1.0, 0.35 + carry * 0.035)
+		tw.tween_callback(_on_ball_landed.bind(shot))
 		if shot.penalty == 0 and rest != land:
 			tw.tween_method(func(t: float) -> void: overlay.set_ball(land.lerp(rest, ease(t, 0.4)), 0.0),
 				0.0, 1.0, 0.2 + land.distance_to(rest) * 0.15)
 		await tw.finished
+		if shot.holed:
+			sfx.play("ball_in_cup")
 		overlay.add_trail(from, land, rest, shot.penalty > 0)
 		if shot.penalty > 0:
 			if shot.outcome.begins_with("Water"):
@@ -1087,6 +1485,17 @@ func _animate_shot(shot: Dictionary) -> void:
 			overlay.set_ball(rest, 0.0)
 	await get_tree().create_timer(0.2).timeout
 	await _walk(from, rest)
+
+
+func _on_ball_landed(shot: Dictionary) -> void:
+	if shot.outcome.begins_with("Water"):
+		sfx.play("ball_splash")
+	elif course.play_at(shot.land) == T.SAND:
+		sfx.play("bunker_thud")
+
+
+func _set_ball_on_path(t: float, path: PackedVector2Array, dt: float) -> void:
+	overlay.set_ball(path[clampi(int(t / dt), 0, path.size() - 1)], 0.0)
 
 
 ## Plays frames first..last of a golfer animation strip.

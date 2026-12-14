@@ -12,20 +12,31 @@ New to Godot or git? Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.m
 1. Install Godot **4.3** or newer (the standard build, not .NET).
 2. In the Godot Project Manager choose **Import**, pick this folder's `project.godot`, then press **Run** (F5).
 
+## Menus and saving
+The game opens on a title screen: **New course** (a blank map, with first-time building tips), **Play the 9-hole
+sample**, **Load course**, **Settings** (music, sound and ambience volume; windowed, maximized or fullscreen,
+remembered in `user://settings.cfg`) and **Controls**. In the game, **Esc** opens the menu (resume, save, load,
+settings) and **F1** or the **?** button shows every control. There are three save slots
+(`user://slot_1.json` to `slot_3.json`); **Ctrl+S** saves to the slot in use. An old single save
+(`user://course.json`) shows up as slot 1 until slot 1 is saved over.
+
 ## Controls
 | Input | Does |
 | --- | --- |
 | Keys 1 to 9 or the toolbar | Rough, Fairway, Green, Sand, Water, Trees, Path, Tee, Cup |
 | Key 0, or pick from the building list | Build: click to place, right-click to remove (half refund), R turns it |
-| Left drag | Paint terrain, or click to place the tee or cup of the current hole |
+| Left drag | Paint terrain (every tile the brush passes, even on fast drags), or click to place the tee or cup of the current hole |
+| Shift + left drag | Fill a rectangle with the current ground type (Shift + right drag fills it with rough) |
+| - / = or the Brush list | Brush size 1 to 6 |
 | Right drag | Erase back to rough |
 | Middle drag, WASD or arrows | Pan |
 | Mouse wheel | Zoom |
 | Q / E | Rotate the view a quarter turn |
-| ] / [ or the toolbar | Raise / lower ground under the brush (right-click does the opposite) |
+| ] / [ or the toolbar | Raise / lower ground under the brush: click, or drag to raise an area one step per stroke (right-click does the opposite) |
 | \\ or the toolbar | Level ground: drag to flatten to the height where you started |
 | Ctrl+Z | Undo the last edit |
 | Space | Play the current hole |
+| P | Play it yourself (see below) |
 
 Side panel: pick the hole with `<` and `>`, add one with `+`, remove the current one with `-`.
 **Play hole** and **Play round** animate one golfer. **Sim 50** plays every hole 50 times instantly and fills the
@@ -72,6 +83,33 @@ island green, water to carry, dogleg, bunkered green, tree-lined, risk and rewar
 the hole name. Each golfer type likes some and dislikes others (a touring pro loves an island green, a weekend
 duffer dreads it), and the report names a signature hole when one stands out.
 
+## Play it yourself
+Press **P** (or **Play it yourself** in the side panel), pick one of three pros, and play the course from the
+current hole on. The side panel turns into your swing panel.
+
+| Input | Does |
+| --- | --- |
+| Left click or drag on the course | Aim. The caddie picks a club to reach that spot |
+| W / S | Longer / shorter club (the putter is the shortest) |
+| C | Back to the caddie's suggested aim |
+| Space, then Space again | Swing: the first tap starts the power bar, the second sets the power. Stop at the white mark for the distance you aimed at. Past full is an overswing (longer, wilder); the bar sweeps back down to empty and up again until you tap |
+| Space a third time | Timing: tap as the needle crosses the green band. Early pulls left, late pushes right, the red ends are mishits. The needle swings back and forth until you tap |
+| Esc | Stop playing |
+| Arrows, middle drag, wheel, Q / E | Camera as usual |
+
+The dotted arc shows where a pure strike comes down (allowing for the climb), the ring how wide misses go,
+coloured by what's there, and the dashed line the roll. On the green the putter's dotted line shows how the
+putt starts to break. Your full shots use the same flight and roll code as the simulated golfers
+(`golfer_sim.gd resolve_flight`); putts roll for real over the slope (`scripts/sim/player_golf.gd`).
+Scores go on the scorecard's Score row, and a card at the end shows the round against par. On the green
+the caddie lines you up for the break (press C to get the caddie's line back after aiming your own). The power
+mark for a putt is set to roll a little past the cup, and the putter's bar moves slower than the other clubs'.
+
+## Sound
+Placeholder sounds and music from `assets/audio/` (see its README), played by `scripts/audio.gd`: swings, putts,
+splashes, bunkers, the cup, crowd reactions, building and the day's takings, with birdsong and a calm music loop.
+**M** turns the music on and off.
+
 ## How the golfer plays
 - Each tile is 10 yards. Par comes from straight-line hole length (up to 250 yds par 3, up to 470 par 4, else par 5).
 - Before each shot the golfer looks at a fan of possible landing spots and picks the one that leaves the
@@ -87,6 +125,7 @@ duffer dreads it), and the report names a signature hole when one stands out.
 | `scripts/sim/` | Rules and data, no drawing: terrain table, course grid and holes, golfer simulation, thoughts, golfer types, buildings, the day timeline (who walks where, who waits), the club (money, fees, upkeep, reputation, a simulated day) |
 | `scripts/view/` | Drawing: the course (tiles, trees, flags, rotation) and the overlay (golfer, ball, trails, thought bubble) |
 | `scripts/ui/` | The scorecard and the end-of-day report |
+| `scripts/play/` | Playing the course yourself: swing meter, aiming preview, hole flow |
 | `scripts/main.gd` | The main scene: toolbar, side panel, input, camera, animation |
 | `assets/` | Pixel art used by the game, built from the design folder by `tools/build_assets.py` (see `assets/README.md`) |
 | `tests/` | Headless tests (see `tests/README.md`) |

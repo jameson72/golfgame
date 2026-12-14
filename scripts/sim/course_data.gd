@@ -363,6 +363,24 @@ func raise_cells(cells: Array, delta: int) -> int:
 	return n
 
 
+## Raises (delta > 0) or lowers grid vertices by one step, the ground around
+## following. Returns steps changed.
+func raise_vertices(verts: Array, delta: int) -> int:
+	var targets := {}
+	for v in verts:
+		if vertex_in_bounds(v):
+			targets[v] = clampi(vertex_height(v) + signi(delta), 0, MAX_HEIGHT)
+	var n := _apply_heights(targets)
+	if n > 0:
+		changed.emit()
+	return n
+
+
+## The distinct corners of these cells.
+static func corners_of(cells: Array) -> Array:
+	return _corners_of(cells)
+
+
 ## Sets the corners of these cells to one height (the height of the first cell's
 ## top-left corner if target < 0), with the ground around following. Returns steps changed.
 func level_cells(cells: Array, target: int = -1) -> int:
