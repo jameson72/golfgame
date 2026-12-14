@@ -53,6 +53,10 @@ played wears it down, and worn holes make putting harder and golfers grumpier. G
 the worst holes first; you start with one. Marshals ($25 a day) keep golfers moving, so there is less waiting on
 tees. Both walk the course during the day replay. Wages, wear and repair rates are GUESSES in `scripts/sim/club.gd`.
 
+Memberships: set **Member dues** (per week) above 0 to offer them. A very happy visitor may join if the dues are
+worth it for the rounds they'd play. Members pay dues every week instead of green fees, play often, and cancel if
+the course gets worn or slow. A cart barn lets golfers ride, so everyone gets round a bit faster.
+
 Hole design traits (`scripts/sim/hole_traits.gd`): the game reads each hole's shape and tags it, for example
 island green, water to carry, dogleg, bunkered green, tree-lined, risk and reward, or wide open. Traits show under
 the hole name. Each golfer type likes some and dislikes others (a touring pro loves an island green, a weekend

@@ -31,6 +31,7 @@ func _initialize() -> void:
 	_run("balls never rest inside buildings", _test_balls_not_in_buildings)
 	_run("pace of play: busy days mean longer tee waits", _test_pace)
 	_run("staff: condition wears, greenskeepers restore, marshals speed up", _test_staff)
+	_run("memberships: join, pay dues, play free, cancel, save", _test_members)
 	print("== %d passed, %d failed ==" % [_passed, _failed])
 	if _failed > 0:
 		print("Failed: " + ", ".join(PackedStringArray(_failed_names)))
@@ -409,4 +410,66 @@ func _test_staff() -> bool:
 	_expect_eq(b.from_dict({"version": 1, "money": 5}), "", "version 1 club loads")
 	_expect_eq(int(b.staff.greenskeeper), 1, "old club saves get the default keeper")
 	return true
+
+
+func _test_members() -> bool:
+	# No dues: nobody ever joins.
+	var c = _sample()
+	var club = Club.new()
+	var rng = _rng(11)
+	for d in 6:
+		club.simulate_day(c, rng)
+	_expect(club.members.is_empty(), "no members without dues")
+
+	# Cheap dues on a well-kept course: some join, and dues come in.
+	c = _sample()
+	club = Club.new()
+	club.membership_dues = 20
+	club.set_staff("greenskeeper", 3)
+	rng = _rng(11)
+	var joined := 0
+	var dues := 0
+	var played := 0
+	for d in 14:
+		var r: Dictionary = club.simulate_day(c, rng)
+		joined += r.joined
+		dues += r.dues
+		played += r.members_played
+		_expect(r.fees == club.green_fee_per_hole * playable(c) * (r.visitors - r.members_played),
+			"members pay no green fee (day %d)" % d)
+	_expect(joined > 0, "someone joined")
+	_expect(dues > 0, "dues were paid")
+	_expect(played > 0, "members came back to play")
+	_expect(club.members.size() <= Club.MEMBERS_PER_HOLE * 3, "membership cap")
+
+	# Dues far above what anyone would pay: nobody joins.
+	var g := {"budget": 110}
+	_expect(Club.max_dues(g, 3) < 100.0, "a duffer won't pay $100 a week for 3 holes")
+
+	# Members are saved with the club.
+	var b = Club.new()
+	_expect_eq(b.from_dict(JSON.parse_string(JSON.stringify(club.to_dict()))), "", "club loads")
+	_expect_eq(b.members.size(), club.members.size(), "members saved")
+	_expect_eq(b.membership_dues, 20, "dues saved")
+
+	# Unhappy members cancel: a worn-out course with very slow play.
+	var worn = _sample()
+	for h in worn.holes:
+		h.condition = 0.0
+	var grumpy = Club.new()
+	grumpy.membership_dues = 20
+	for i in 30:
+		grumpy.members.append({"name": "Member %d" % i, "type": "weekend_duffer", "skill": 0.2,
+			"budget": 110, "temperament": 0.1})
+	grumpy.set_staff("greenskeeper", 0)
+	var quit := 0
+	rng = _rng(5)
+	for d in 3:
+		quit += grumpy.simulate_day(worn, rng).quit
+	_expect(quit > 0, "members cancel on a worn course")
+	return true
+
+
+func playable(c) -> int:
+	return Club.new().playable_holes(c).size()
 

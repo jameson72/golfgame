@@ -33,10 +33,21 @@ func show_report(r: Dictionary) -> void:
 				parts.append("%s %d" % [GolferTypes.get_type(id).name, r.by_type[id]])
 		if not parts.is_empty():
 			s += ", ".join(parts) + "\n"
+		if r.get("members_played", 0) > 0:
+			s += "%d of them were members.\n" % r.members_played
 		s += "Average happiness: %d / 100\n" % roundi(r.avg_satisfaction)
+		if r.get("joined", 0) > 0 or r.get("quit", 0) > 0 or r.get("members", 0) > 0:
+			s += "Members: %d" % r.members
+			if r.joined > 0:
+				s += ", [color=lightgreen]%d joined[/color]" % r.joined
+			if r.quit > 0:
+				s += ", [color=salmon]%d cancelled[/color]" % r.quit
+			s += "\n"
 		s += "Pace of play: %s\n\n" % pace_text(r.get("avg_wait_per_hole", 0.0))
 	s += "[b]Money[/b]\n"
 	s += "Green fees  [color=lightgreen]+$%s[/color]\n" % _money(r.get("fees", r.income))
+	if r.get("dues", 0) > 0:
+		s += "Membership dues  [color=lightgreen]+$%s[/color]\n" % _money(r.dues)
 	if r.get("shop_income", 0) > 0:
 		s += "Clubhouse, shop and food  [color=lightgreen]+$%s[/color]\n" % _money(r.shop_income)
 	var wages: int = r.get("wages", 0)

@@ -76,6 +76,7 @@ var scorecard: PanelContainer
 var money_label: Label
 var fee_box: SpinBox
 var staff_boxes := {} # STAFF id -> SpinBox
+var dues_box: SpinBox
 var day_report: AcceptDialog
 
 
@@ -227,6 +228,28 @@ func _build_ui() -> void:
 	var per_hole := Label.new()
 	per_hole.text = " per hole"
 	club_row.add_child(per_hole)
+	var dues_row := HBoxContainer.new()
+	side.add_child(dues_row)
+	var dues_label := Label.new()
+	dues_label.text = "Member dues $"
+	dues_label.tooltip_text = "Weekly membership dues. 0 = no memberships. Very happy visitors may join if the dues\nare worth it to them; members pay every week instead of green fees, play often,\nand cancel if the course is worn or slow."
+	dues_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	dues_row.add_child(dues_label)
+	dues_box = SpinBox.new()
+	dues_box.min_value = 0
+	dues_box.max_value = 1000
+	dues_box.step = 5
+	dues_box.value = club.membership_dues
+	dues_box.tooltip_text = dues_label.tooltip_text
+	dues_box.focus_mode = Control.FOCUS_NONE
+	dues_box.get_line_edit().focus_mode = Control.FOCUS_NONE
+	dues_box.value_changed.connect(func(v: float) -> void:
+		club.membership_dues = int(v)
+		_update_money())
+	dues_row.add_child(dues_box)
+	var per_week := Label.new()
+	per_week.text = " /wk"
+	dues_row.add_child(per_week)
 	var open_row := HBoxContainer.new()
 	side.add_child(open_row)
 	_add_button(open_row, "Open for a day", _on_open_day)
@@ -382,8 +405,9 @@ func _update_money() -> void:
 	if money_label == null:
 		return
 	var cost_note := "  (sandbox: building is free)" if sandbox else ""
-	money_label.text = "%s   %s %.1f stars   Day %d%s" % [
-		DayReport.money_text(club.money), DayReport.stars(club.reputation), club.reputation, club.day, cost_note]
+	var members := "   %d members" % club.members.size() if club.membership_dues > 0 or not club.members.is_empty() else ""
+	money_label.text = "%s   %s %.1f stars   Day %d%s%s" % [
+		DayReport.money_text(club.money), DayReport.stars(club.reputation), club.reputation, club.day, members, cost_note]
 
 
 func _log(text: String) -> void:
@@ -722,6 +746,7 @@ func _load_game() -> String:
 		fee_box.set_value_no_signal(club.green_fee_per_hole)
 		for id in staff_boxes:
 			staff_boxes[id].set_value_no_signal(club.staff.get(id, 0))
+		dues_box.set_value_no_signal(club.membership_dues)
 	_update_money()
 	return err
 

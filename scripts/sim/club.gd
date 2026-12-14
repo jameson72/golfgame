@@ -117,6 +117,25 @@ const MARSHAL_TAPER := 0.22
 ## 18-hole round isn't punished six times as hard as a 3-hole one. GUESS
 const WAIT_REF_HOLES := 3.0
 
+## Memberships. Members pay weekly dues (charged a seventh each day) instead of
+## green fees, and come back often. Happy visitors may join if they can afford
+## the dues; unhappy members cancel. Members mind condition and waiting more. GUESS
+const MEMBER_PLAY_CHANCE := 0.35 # chance each member plays on a given day
+const MEMBER_JOIN_SAT := 75.0 # a visitor this happy may join
+const MEMBER_JOIN_CHANCE := 0.15
+const MEMBER_QUIT_SAT := 55.0 # a member this unhappy may cancel
+const MEMBER_QUIT_CHANCE := 0.5
+const MEMBERS_PER_HOLE := 8 # the club fills up at this many members per open hole
+## Most a golfer will pay in weekly dues: what they'd spend on the rounds they
+## expect to play in a week (at their budget), times this discount. GUESS
+const DUES_DISCOUNT := 0.8
+## Members feel condition and waiting this much more than visitors.
+const MEMBER_FUSSINESS := 1.5
+## Extra unhappiness for members when the worst hole is completely worn out.
+const MEMBER_WORN_PENALTY := 10.0
+## With a cart barn, golfers ride between shots: everyone gets round faster.
+const CART_SPEED := 1.25
+
 const VALUE_RATIO := 0.6
 const PRICEY_RATIO := 0.85
 
@@ -125,6 +144,10 @@ var green_fee_per_hole := DEFAULT_FEE
 var reputation := START_REPUTATION
 var day := 1
 var history: Array = []
+## Weekly membership dues in dollars; 0 means memberships aren't offered.
+var membership_dues := 0
+## Members: golfer dicts from GolferTypes.make_golfer, kept between days.
+var members: Array = []
 ## Staff on the payroll, by STAFF id.
 var staff := {"greenskeeper": 1, "marshal": 0}
 
@@ -229,7 +252,8 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 		"turned_away_by_type": {}, "by_type": {}, "avg_satisfaction": 0.0,
 		"income": 0, "upkeep": upkeep, "profit": 0, "money": money,
 		"reputation": reputation, "feed": [], "hole_stats": [], "golfers": [],
-		"fees": 0, "shop_income": 0, "avg_wait": 0.0, "avg_wait_per_hole": 0.0, "wages": daily_wages(),
+		"fees": 0, "shop_income": 0, "dues": 0, "members": members.size(), "members_played": 0,
+		"joined": 0, "quit": 0, "avg_wait": 0.0, "avg_wait_per_hole": 0.0, "wages": daily_wages(),
 	}
 	for id in GolferTypes.ids():
 		report.by_type[id] = 0
@@ -254,6 +278,15 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 	var arrivals := maxi(1, roundi(BASE_ARRIVALS * rep_scale * hole_scale * wobble))
 	var price := green_fee_per_hole * n_holes
 	var players: Array = []
+	# Members who fancy a round today come first; they pay no green fee.
+	for m in members:
+		if rng.randf() < MEMBER_PLAY_CHANCE:
+			var g: Dictionary = m.duplicate()
+			g.member = true
+			g.price_ratio = 0.0
+			report.by_type[g.type] += 1
+			players.append(g)
+	report.members_played = players.size()
 	for i in arrivals:
 		var g := GolferTypes.make_golfer(GolferTypes.pick_type(reputation, rng), rng)
 		var budget_here: float = g.budget * n_holes / 18.0
@@ -291,7 +324,8 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 		for h in results[p]:
 			rounds.append({"hole": h.hole, "shots": h.shots, "thought": h.thought})
 		tl_golfers.append({"name": players[p].name, "rounds": rounds})
-	var timeline := DayTimeline.build(tl_golfers, course, pace_speed())
+	var speed := pace_speed() * (CART_SPEED if course.building_counts().get("cart_barn", 0) > 0 else 1.0)
+	var timeline := DayTimeline.build(tl_golfers, course, speed)
 	var total_wait := 0.0
 	for a in timeline.actors:
 		total_wait += a.total_wait
@@ -357,8 +391,19 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 			if secs >= WAIT_REMARK_SECS:
 				_add(feed, "Hole %d: %s" % [hole_i + 1, wait_remark(g.temperament, rng)])
 		wait_term = minf(wait_term * WAIT_REF_HOLES / n_holes, WAIT_PENALTY_MAX)
+		var is_member: bool = g.get("member", false)
+		if is_member:
+			# Dues are paid already; members judge the course on its upkeep and pace.
+			price_term = 0.0
+			wait_term *= MEMBER_FUSSINESS
+			var worst := 100.0
+			for info in hole_info:
+				worst = minf(worst, info.condition)
+			if worst < CONDITION_OK:
+				wait_term += (CONDITION_OK - worst) / CONDITION_OK * MEMBER_WORN_PENALTY
 		var sat := clampf(START_SATISFACTION + pts_sum / n_holes * HOLE_POINTS_SCALE + price_term
 			+ facilities.happiness - wait_term, 0.0, 100.0)
+		_membership_update(g, sat, n_holes, open.size(), report, feed, rng)
 		for note in facilities.notes:
 			if rng.randf() < 0.3:
 				_add(feed, note)
@@ -367,6 +412,7 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 		var golfer_report := {
 			"name": g.name, "type": g.type, "total": total, "par_total": par_total,
 			"satisfaction": roundi(sat),
+			"member": is_member,
 			"wait": timeline.actors[p].total_wait if p < timeline.actors.size() else 0.0,
 		}
 		if keep_shots:
@@ -399,8 +445,12 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 	report.feed = top_feed(feed, FEED_SIZE)
 
 	# 5. Money and reputation.
-	var income: int = (price + int(facilities.spend)) * players.size()
-	report.fees = price * players.size()
+	var paying := players.size() - int(report.members_played)
+	var dues_today := roundi(float(membership_dues) * members.size() / 7.0)
+	var income: int = price * paying + int(facilities.spend) * players.size() + dues_today
+	report.fees = price * paying
+	report.dues = dues_today
+	report.members = members.size()
 	report.shop_income = facilities.spend * players.size()
 	if players.size() > 0:
 		var target := clampf(report.avg_satisfaction / 100.0 * MAX_REPUTATION, 0.0, MAX_REPUTATION)
@@ -494,6 +544,38 @@ static func scenery_of(course, i: int) -> float:
 	return clampf(float(pretty) / near / SCENERY_FULL, 0.0, 1.0)
 
 
+## The most this golfer would pay per week to be a member of an n-hole course.
+static func max_dues(g: Dictionary, n_holes: int) -> float:
+	return g.budget * n_holes / 18.0 * MEMBER_PLAY_CHANCE * 7.0 * DUES_DISCOUNT
+
+
+## After a round: a happy visitor may join, an unhappy member may cancel.
+func _membership_update(g: Dictionary, sat: float, n_holes: int, _open: int, report: Dictionary,
+		feed: Dictionary, rng: RandomNumberGenerator) -> void:
+	if g.get("member", false):
+		if sat < MEMBER_QUIT_SAT and rng.randf() < MEMBER_QUIT_CHANCE:
+			for i in members.size():
+				if members[i].name == g.name:
+					members.remove_at(i)
+					report.quit += 1
+					_add(feed, "I'm cancelling my membership.")
+					break
+		return
+	if membership_dues <= 0 or sat < MEMBER_JOIN_SAT:
+		return
+	if members.size() >= MEMBERS_PER_HOLE * n_holes:
+		return
+	if membership_dues > max_dues(g, n_holes):
+		return
+	if rng.randf() < MEMBER_JOIN_CHANCE:
+		var m := {}
+		for k in ["name", "type", "skill", "budget", "temperament"]:
+			m[k] = g[k]
+		members.append(m)
+		report.joined += 1
+		_add(feed, "Loved it. I'm joining the club!")
+
+
 ## What a golfer might say about a hole's condition ("" most of the time).
 static func condition_remark(cond: float, rng: RandomNumberGenerator) -> String:
 	if cond < 50.0 and rng.randf() < 0.5:
@@ -545,6 +627,7 @@ func to_dict() -> Dictionary:
 	return {
 		"version": SAVE_VERSION, "money": money, "green_fee_per_hole": green_fee_per_hole,
 		"reputation": reputation, "day": day, "staff": staff.duplicate(),
+		"membership_dues": membership_dues, "members": members.duplicate(true),
 	}
 
 
@@ -562,5 +645,15 @@ func from_dict(d: Dictionary) -> String:
 	if saved_staff is Dictionary:
 		for id in STAFF:
 			set_staff(id, int(saved_staff.get(id, 0)))
+	membership_dues = maxi(0, int(d.get("membership_dues", 0)))
+	members = []
+	var saved_members = d.get("members", [])
+	if saved_members is Array:
+		for m in saved_members:
+			if m is Dictionary and GolferTypes.ids().has(str(m.get("type", ""))):
+				members.append({"name": str(m.get("name", "Member")), "type": str(m.type),
+					"skill": clampf(float(m.get("skill", 0.5)), 0.0, 1.0),
+					"budget": maxi(0, int(m.get("budget", 0))),
+					"temperament": clampf(float(m.get("temperament", 0.5)), 0.0, 1.0)})
 	history = []
 	return ""
