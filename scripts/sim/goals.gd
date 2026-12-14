@@ -8,7 +8,7 @@ const HoleTraits = preload("res://scripts/sim/hole_traits.gd")
 ## Each goal: id, text, reward (dollars). Checked by check() below.
 const GOALS := [
 	{"id": "first_hole", "text": "Finish a hole: a tee and a cup on a green", "reward": 500},
-	{"id": "open_day", "text": "Open for a day", "reward": 500},
+	{"id": "open_day", "text": "Get through a day open to the public", "reward": 500},
 	{"id": "profit_day", "text": "Make a profit on a day", "reward": 1000},
 	{"id": "two_stars", "text": "Reach 2 stars", "reward": 1500},
 	{"id": "six_holes", "text": "Have 6 playable holes", "reward": 2000},

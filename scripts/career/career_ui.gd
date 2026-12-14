@@ -581,16 +581,42 @@ func _start_tournament(play_it: bool) -> void:
 		total_par += course.par_of(i)
 	var field: Array = Tournament.make_field(float(ev.field), host.rng)
 	var field_scores: Array = []
+	# The field goes out on the course; you're in the middle of the draw.
+	var golfers: Array = []
 	for f in field:
-		field_scores.append(Tournament.sim_round(course, holes, f.skill, host.rng))
+		var rounds: Array = []
+		field_scores.append(Tournament.sim_round(course, holes, f.skill, host.rng, rounds))
+		golfers.append({"name": f.name, "rounds": rounds})
 	_tourney = {"field": field, "field_scores": field_scores, "holes": holes, "total_par": total_par}
+	host.event_running = true
 	if play_it:
-		host._log("\n[b]%s[/b]: you're on the first tee. The field's scores go up when you finish." % ev.name)
+		host._log("\n[b]%s[/b]: you're on the first tee, with the field out ahead and behind. Scores go up when you finish." % ev.name)
+		# Half the field tees off before you; the rest are a little way back.
+		var ahead: Array = golfers.slice(0, golfers.size() / 2)
+		host.crowd.start({"golfers": ahead + golfers.slice(golfers.size() / 2)}, course)
 		course.current = holes[0]
 		host.play.start(c.pro_stats(), true)
 	else:
-		var scores: Array = Tournament.sim_round(course, holes, Tournament.pro_sim_skill(c.pro_stats()), host.rng)
-		_finish_tournament(scores)
+		var rounds: Array = []
+		var scores: Array = Tournament.sim_round(course, holes, Tournament.pro_sim_skill(c.pro_stats()), host.rng, rounds)
+		golfers.insert(golfers.size() / 2, {"name": c.pro.name, "rounds": rounds, "look": c.pro.character})
+		_tourney.you = scores
+		host.set_clock(host.clock_resume)
+		host._log("\n[b]%s[/b]: the field is out. Watch %s play, or speed the clock up." % [ev.name, c.pro.name])
+		host.crowd.start({"golfers": golfers}, course)
+		host._focus_hole(holes[0])
+
+
+## The tournament crowd finished (let it play out): post the scores.
+func on_crowd_finished() -> void:
+	if _tourney.is_empty() or not _tourney.has("you"):
+		return
+	_finish_tournament(_tourney.you)
+
+
+## Whether a big-moment dialog is up, so the clock should wait.
+func holds_clock() -> bool:
+	return _choice.visible or _message.visible or _end_dialog.visible or pro_dialog.visible
 
 
 ## Play mode ended (host forwards play.stopped). Holes you didn't finish count as
@@ -609,6 +635,8 @@ func _finish_tournament(you_scores: Array) -> void:
 	var ev: Dictionary = c.site().event
 	var t := _tourney
 	_tourney = {}
+	host.event_running = false
+	host.crowd.stop()
 	var rows: Array = Tournament.leaderboard(t.field, t.field_scores, c.pro.name, you_scores, t.total_par, int(ev.purse))
 	var res: Dictionary = c.finish_tournament(host.club, host.course, rows, t.holes)
 	var s := "[b]%s: final leaderboard[/b]\n\n" % ev.name
@@ -625,7 +653,9 @@ func _finish_tournament(you_scores: Array) -> void:
 	host._log("[color=gold][b]%s: you finished %s.[/b][/color]" % [ev.name, _ordinal(res.place)])
 	host.sfx.play("crowd_cheer" if res.place <= 3 else "cash_register")
 	host.career_changed()
-	show_message(ev.name, s, func() -> void: host.after_career_day(res.report))
+	show_message(ev.name, s, func() -> void:
+		host.after_career_day(res.report)
+		host.set_clock(host.clock_resume))
 
 
 static func _vs(d: int) -> String:

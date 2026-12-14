@@ -65,8 +65,22 @@ var overlay: Node2D
 var objects: Node2D
 var crowd: Node2D
 ## The report of the day being replayed, shown when the replay ends.
-var pending_report: Dictionary = {}
 var day_controls: HBoxContainer
+## The clock: 0 = paused, 1-3 = speed. Days run on their own while it's going.
+var clock := 0
+## The speed to go back to when Tab resumes.
+var clock_resume := 1
+var clock_buttons: Array = []
+var clock_label: Label
+## The day being played out on screen ({} between days), and its profit, which
+## lands in the bank when the day ends.
+var day_live: Dictionary = {}
+var day_profit_pending := 0
+## Timeline seconds of the current day so far.
+var closed_time := 0.0
+var last_report: Dictionary = {}
+## A tournament crowd is out (career): the clock waits for it.
+var event_running := false
 var camera_tween: Tween
 var camera: Camera2D
 var rng := RandomNumberGenerator.new()
@@ -153,6 +167,9 @@ func _ready() -> void:
 	crowd.setup(view, objects)
 	objects.crowd = crowd
 	crowd.finished.connect(_on_day_replay_done)
+	crowd.finished.connect(func() -> void:
+		if career_ui != null:
+			career_ui.on_crowd_finished())
 	sfx = Audio.new()
 	add_child(sfx)
 	play = PlayMode.new()
@@ -199,6 +216,7 @@ func _ready() -> void:
 func new_game(kind: String) -> void:
 	if play.active:
 		play.quit()
+	_drop_day()
 	career = null
 	club = Club.new()
 	_sync_club_ui()
@@ -216,7 +234,7 @@ func new_game(kind: String) -> void:
 	log_label.clear()
 	_log("[b]Welcome![/b] Paint terrain, place tees and cups, then press [b]Play round[/b].")
 	_log("Press [b]P[/b] to take a pro out and play the course yourself. [b]F1[/b] lists every control, [b]Esc[/b] opens the menu.")
-	_log("Set a green fee and press [b]Open for a day[/b] to let the public play. [b]Goals[/b] (top bar) suggests what to aim for.")
+	_log("Set a green fee and press [b]x1[/b] (side panel) to start the clock: golfers arrive and days roll by. [b]Goals[/b] (top bar) suggests what to aim for.")
 	_update_money()
 	_refresh_panels()
 	view.queue_redraw()
@@ -432,19 +450,28 @@ func _build_ui() -> void:
 	var per_week := Label.new()
 	per_week.text = " /wk"
 	dues_row.add_child(per_week)
-	var open_row := HBoxContainer.new()
-	side.add_child(open_row)
-	_add_button(open_row, "Open for a day", _on_open_day)
-	_add_button(open_row, "Run a week", _on_run_week)
+	# The clock: time runs on its own, days roll over, golfers play live.
 	day_controls = HBoxContainer.new()
-	day_controls.visible = false
 	side.add_child(day_controls)
-	var speed_label := Label.new()
-	speed_label.text = "Speed"
-	day_controls.add_child(speed_label)
-	for sp in [1, 3, 10]:
-		_add_button(day_controls, "%dx" % sp, func() -> void: crowd.speed = sp)
-	_add_button(day_controls, "Skip to report", _skip_day_replay)
+	var clock_group := ButtonGroup.new()
+	for spec in [["Pause", 0], ["x1", 1], ["x2", 2], ["x3", 3]]:
+		var b := Button.new()
+		b.text = spec[0]
+		b.toggle_mode = true
+		b.button_group = clock_group
+		b.focus_mode = Control.FOCUS_NONE
+		b.button_pressed = spec[1] == 0
+		b.tooltip_text = "Pause the clock (Tab)" if spec[1] == 0 else "Run the clock at %s speed (Tab pauses and resumes)" % spec[0]
+		b.pressed.connect(set_clock.bind(spec[1]))
+		day_controls.add_child(b)
+		clock_buttons.append(b)
+	_add_button(day_controls, "Report", func() -> void:
+		if not last_report.is_empty():
+			day_report.show_report(last_report))
+	clock_label = Label.new()
+	clock_label.add_theme_font_size_override("font_size", 11)
+	clock_label.modulate = Color(1, 1, 1, 0.8)
+	side.add_child(clock_label)
 	for id in Club.STAFF:
 		var info: Dictionary = Club.STAFF[id]
 		var staff_row := HBoxContainer.new()
@@ -498,7 +525,7 @@ func _build_ui() -> void:
 	side.add_child(log_label)
 
 	var help := Label.new()
-	help.text = "Keys 1-9, 0: tools   R: turn building\nLeft drag: paint / place   Right drag: erase\nShift+drag: fill a rectangle   - / =: brush size\nMiddle drag or WASD: pan   Wheel: zoom\nQ / E: rotate   Ctrl+Z: undo   Space: play hole\n] / [: raise / lower ground   \\: level ground\nP: play it yourself   M: music on/off"
+	help.text = "Keys 1-9, 0: tools   R: turn building\nLeft drag: paint / place   Right drag: erase\nShift+drag: fill a rectangle   - / =: brush size\nMiddle drag or WASD: pan   Wheel: zoom\nQ / E: rotate   Ctrl+Z: undo   Space: play hole\n] / [: raise / lower ground   \\: level ground\nP: play it yourself   M: music on/off   Tab: pause / run the clock"
 	help.add_theme_font_size_override("font_size", 11)
 	help.modulate = Color(1, 1, 1, 0.7)
 	side.add_child(help)
@@ -723,6 +750,7 @@ func _on_remove_hole() -> void:
 # --- Input -------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	_tick_clock(delta)
 	if menus != null and menus.is_open():
 		return
 	if get_viewport().gui_get_focus_owner() is LineEdit:
@@ -767,6 +795,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M:
 		_toggle_music()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_TAB and not play.active:
+		toggle_clock()
 		return
 	if play.active:
 		_play_mode_input(event)
@@ -1174,6 +1205,7 @@ func save_slot(n: int) -> String:
 func load_slot(n: int) -> String:
 	if play.active:
 		play.quit()
+	_drop_day()
 	suppress_goals = true
 	var err := _load_game(_slot_file(n))
 	if err == "" and club.goals_backfill:
@@ -1215,7 +1247,10 @@ func _save_game(path: String) -> String:
 		"holes": course.hole_count(),
 		"saved": Time.get_datetime_string_from_system(false, true),
 	}
+	# A day in progress is saved as finished (its takings included).
+	club.money += day_profit_pending
 	var data := {"meta": meta, "course": course.to_dict(), "club": club.to_dict()}
+	club.money -= day_profit_pending
 	if career != null:
 		meta.name = "Career: %s" % (career.site().name if career.in_site() else "map")
 		data.career = career.to_dict()
@@ -1249,77 +1284,6 @@ func _load_game(path: String) -> String:
 	_set_career_ui()
 	_update_money()
 	return err
-
-
-func _on_open_day() -> void:
-	if busy:
-		return
-	if not _career_day_ok():
-		return
-	overlay.clear()
-	var report: Dictionary = club.simulate_day(course, rng, true)
-	# Undo can't reach back past a day: its money and reputation are spent.
-	undo_stack.clear()
-	if report.closed:
-		_update_money()
-		_log("[color=orange]Day %d: closed. %s[/color]" % [report.day, report.reason])
-		day_report.show_report(report)
-		after_career_day(report)
-		return
-	# Watch the golfers play, then show the report.
-	busy = true
-	pending_report = report
-	day_controls.visible = true
-	_log("\n[b]Day %d[/b]: %d golfers are out on the course." % [report.day, report.visitors])
-	crowd.speed = 3.0
-	crowd.start(report, course)
-
-
-## Seven days at once, no replay: for when the course is set and you want to see
-## how the money, reputation and condition move.
-func _on_run_week() -> void:
-	if busy:
-		return
-	overlay.clear()
-	busy = true
-	if not _career_day_ok():
-		busy = false
-		return
-	var reports: Array = []
-	for d in 7:
-		if d > 0 and career != null and career.in_site() and (career.due_event(club) != "" \
-				or career.celebrity_today(club) or career.run.status != "playing"):
-			break # stop for the big moment (or the end of the site)
-		money_label.text = "Running the week: day %d of 7..." % (d + 1)
-		# Let the screen update between days (an 18-hole day takes a few seconds).
-		await get_tree().process_frame
-		await get_tree().process_frame
-		reports.append(club.simulate_day(course, rng))
-		if career != null and career.in_site():
-			var notes: Array = career.end_of_day(club, course, reports[-1])
-			for n in notes:
-				if n.kind != "won" and n.kind != "failed":
-					career_ui.handle_notes([n])
-			if career.run.status != "playing":
-				_pending_end = notes
-	busy = false
-	undo_stack.clear()
-	for r in reports:
-		_check_goals(r)
-	_update_money()
-	_refresh_panels()
-	view.queue_redraw() # condition changed: show wear
-	var profit := 0
-	for r in reports:
-		profit += r.profit
-	_log("\n[b]Week to day %d[/b]: profit %s, reputation %.1f stars." % [
-		reports[-1].day, DayReport.money_text(profit), club.reputation])
-	day_report.show_week(reports, course)
-	if career != null:
-		if not _pending_end.is_empty():
-			career_ui.handle_notes(_pending_end)
-			_pending_end = []
-		career_changed()
 
 
 ## Pays for any goals just reached, logs them, and returns them.
@@ -1370,30 +1334,6 @@ func _show_goals() -> void:
 			s += "[color=gray]%s  $%s[/color]\n" % [g.text, DayReport._money(g.reward)]
 	(goals_dialog.get_node("Text") as RichTextLabel).text = s
 	goals_dialog.popup_centered()
-
-
-func _skip_day_replay() -> void:
-	crowd.stop()
-	_on_day_replay_done()
-
-
-func _on_day_replay_done() -> void:
-	if pending_report.is_empty():
-		return
-	var report := pending_report
-	pending_report = {}
-	busy = false
-	day_controls.visible = false
-	_update_money()
-	_refresh_panels()
-	view.queue_redraw() # condition changed: show wear
-	report.goals = _check_goals(report)
-	after_career_day(report)
-	if report.profit > 0:
-		sfx.play("cash_register")
-	_log("Day %d over: profit %s$%d, reputation %.1f stars." % [
-		report.day, "+" if report.profit >= 0 else "-", absi(report.profit), report.reputation])
-	day_report.show_report(report)
 
 
 func _check_hole(i: int) -> bool:
@@ -1650,10 +1590,6 @@ func _on_sim_many() -> void:
 
 # --- Career mode ---------------------------------------------------------------
 
-## Week runs collect the site's end (won or failed) to show after the week report.
-var _pending_end: Array = []
-
-
 ## Before a public day in career mode: hosts today's tournament instead (returns
 ## false), and announces a celebrity visit.
 func _career_day_ok() -> bool:
@@ -1662,8 +1598,9 @@ func _career_day_ok() -> bool:
 	if career.run.status != "playing":
 		return true
 	if career.due_event(club) == "tournament":
-		career_ui.tournament_prompt()
-		return false
+		var ready: bool = career.tournament_ready(club, course)
+		career_ui.tournament_prompt() # hosts it, or puts it back a week
+		return not ready
 	if career.celebrity_today(club):
 		var ev: Dictionary = career.site().event
 		_log("[color=violet][b]%s[/b], %s, is playing today![/color]" % [ev.who, ev.blurb])
@@ -1687,6 +1624,7 @@ func has_career_autosave() -> bool:
 func continue_career() -> String:
 	if play.active:
 		play.quit()
+	_drop_day()
 	suppress_goals = true
 	var err := _load_game(CAREER_AUTOSAVE)
 	suppress_goals = false
@@ -1712,6 +1650,7 @@ func start_career_site(i: int) -> void:
 	if career.in_site() and int(career.run.index) == i and career.run.status == "playing":
 		_enter_site_view() # resume
 		return
+	_drop_day()
 	suppress_goals = true
 	club = Club.new()
 	career.start_site(i, course, club)
@@ -1791,3 +1730,143 @@ func _on_pro_hole(_hole: int, strokes: int, par: int, holed: bool) -> void:
 		_log("[color=gold][b]%s reached level %d! Spend the skill point on the Pro screen.[/b][/color]" % [
 			career.pro.name, int(career.pro.level)])
 	career_changed()
+
+
+# --- The clock -------------------------------------------------------------------
+## Crowd replay speed for x1, x2, x3 (timeline seconds per real second). A day is
+## about 250 timeline seconds, so roughly a minute, 30 s and 15 s. GUESS
+const CLOCK_SPEEDS := [0.0, 4.0, 8.0, 16.0]
+## While you play a hole yourself the course keeps going at this speed.
+const PLAY_SPEED := 1.0
+## Timeline seconds a closed day (no playable holes) lasts, and the least an open
+## day lasts (a quiet day on a small course would otherwise flash by). GUESS
+const CLOSED_DAY := 120.0
+const MIN_DAY := 150.0
+
+
+## 0 pauses, 1-3 runs the clock at that speed.
+func set_clock(speed: int) -> void:
+	clock = clampi(speed, 0, 3)
+	if clock > 0:
+		clock_resume = clock
+	for i in clock_buttons.size():
+		clock_buttons[i].set_pressed_no_signal(i == clock)
+	_update_clock_label()
+
+
+func toggle_clock() -> void:
+	set_clock(0 if clock > 0 else clock_resume)
+
+
+## Whether time stands still right now (paused, a menu or a big moment on screen).
+func _clock_held() -> bool:
+	if menus != null and menus.is_open():
+		return true
+	if career_ui != null and (career_ui.is_open() or career_ui.holds_clock()):
+		return true
+	if career != null and career.in_site() and career.run.status != "playing":
+		return true
+	return false
+
+
+func _clock_speed() -> float:
+	if _clock_held():
+		return 0.0
+	if play.active:
+		# Your round: the day's golfers keep playing around you, at walking pace.
+		return PLAY_SPEED
+	return CLOCK_SPEEDS[clock]
+
+
+func _tick_clock(delta: float) -> void:
+	if crowd == null:
+		return
+	var sp := _clock_speed()
+	crowd.speed = sp
+	if event_running or sp <= 0.0:
+		return
+	if day_live.is_empty():
+		# Between days: start the next one. Playing yourself starts one too, so
+		# there are golfers about, but never a tournament day (that needs you).
+		if clock > 0 or (play.active and (career == null or career.due_event(club) == "")):
+			_start_day()
+		return
+	closed_time += delta * sp
+	if day_live.closed and closed_time >= CLOSED_DAY:
+		_end_day()
+	elif day_live.get("crowd_done", false) and closed_time >= MIN_DAY:
+		_end_day()
+
+
+## Opens the club for the next day: works the day out and sends the golfers out.
+func _start_day() -> void:
+	if not _career_day_ok():
+		set_clock(0) # a tournament is on: it takes over the day
+		return
+	var report: Dictionary = club.simulate_day(course, rng, true)
+	# The day's takings land when it ends.
+	day_profit_pending = report.profit
+	club.money -= day_profit_pending
+	day_live = report
+	closed_time = 0.0
+	_update_money()
+	view.queue_redraw() # condition changed: show wear
+	if report.closed:
+		_log("[color=orange]Day %d: closed. %s[/color]" % [report.day, report.reason])
+		return
+	_log("\n[b]Day %d[/b]: %d golfers are out on the course." % [report.day, report.visitors])
+	crowd.start(report, course)
+
+
+## The crowd finished the day (or a closed day ran out): bank it and check goals.
+func _on_day_replay_done() -> void:
+	if event_running:
+		return
+	if day_live.is_empty():
+		return
+	# The last golfers are in; the day ends once its minimum length has passed.
+	day_live.crowd_done = true
+	if closed_time >= MIN_DAY:
+		_end_day()
+
+
+func _end_day() -> void:
+	var report := day_live
+	day_live = {}
+	club.money += day_profit_pending
+	day_profit_pending = 0
+	last_report = report
+	# Undo can't reach back past a day: its money and reputation are spent.
+	undo_stack.clear()
+	_update_money()
+	_refresh_panels()
+	report.goals = _check_goals(report)
+	if not report.closed:
+		if report.profit > 0:
+			sfx.play("cash_register")
+		_log("Day %d over: %d golfers, profit %s$%d, reputation %.1f stars." % [
+			report.day, report.visitors, "" if report.profit >= 0 else "-", absi(report.profit), report.reputation])
+	after_career_day(report)
+	_update_clock_label()
+
+
+## Stops the day on screen without banking it (new game, load, new site).
+func _drop_day() -> void:
+	if not day_live.is_empty():
+		club.money += day_profit_pending
+	day_live = {}
+	day_profit_pending = 0
+	event_running = false
+	crowd.stop()
+	set_clock(0)
+
+
+func _update_clock_label() -> void:
+	if clock_label == null:
+		return
+	var t := "Paused. Press x1 (or Tab) to let time run." if clock == 0 else "Day %d is running." % club.day
+	if career != null and career.in_site() and career.run.status == "playing":
+		var ev: Dictionary = career.site().event
+		if ev.kind == "tournament" and not bool(career.run.event_done):
+			t += " %s on day %d." % [ev.name, int(career.run.event_day)]
+	clock_label.text = t

@@ -32,15 +32,21 @@ static func make_field(field_skill: float, rng: RandomNumberGenerator) -> Array:
 	return out
 
 
-## Plays one simulated round over these holes; returns strokes per hole.
-static func sim_round(course, holes: Array, skill: float, rng: RandomNumberGenerator) -> Array:
+## Plays one simulated round over these holes; returns strokes per hole. Pass an
+## array as rounds to also get each hole's shots ({hole, shots, thought}), for
+## showing the round on the course.
+static func sim_round(course, holes: Array, skill: float, rng: RandomNumberGenerator, rounds = null) -> Array:
 	var keep: int = course.current
 	var scores: Array = []
 	var sim = GolferSim.new()
 	sim.skill = skill
 	for i in holes:
 		course.current = i
-		scores.append(int(sim.play(course, rng).strokes))
+		var r: Dictionary = sim.play(course, rng)
+		scores.append(int(r.strokes))
+		if rounds is Array:
+			rounds.append({"hole": i, "shots": r.shots,
+				"thought": GolferSim.score_name(int(r.strokes), int(r.par)) if r.strokes < r.par else ""})
 	course.current = keep
 	return scores
 

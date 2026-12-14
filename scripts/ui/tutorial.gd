@@ -17,7 +17,7 @@ const STEPS := [
 	"[b]3 of 5: the tee.[/b] Pick [b]Tee[/b] (key 8) and click at the start of the fairway.",
 	"[b]4 of 5: the cup.[/b] Pick [b]Cup[/b] (key 9) and click on your green.",
 	"[b]5 of 5: try it.[/b] Press [b]Space[/b] to watch a golfer play your hole, or [b]P[/b] to play it yourself.",
-	"[b]That's a hole![/b] Add more with [b]+[/b] in the side panel, set a fee and press [b]Open for a day[/b]. F1 lists every control.",
+	"[b]That's a hole![/b] Add more with [b]+[/b] in the side panel, set a fee and press [b]x1[/b] to start the clock. F1 lists every control.",
 ]
 
 

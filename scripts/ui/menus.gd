@@ -351,7 +351,7 @@ const HELP_LEFT := """[b]Building[/b]
 [b]Watching and running the club[/b]
 [table=2]
 [cell]Space[/cell][cell]Watch a golfer play the current hole[/cell]
-[cell]Side panel[/cell][cell]Holes (< > + -), fee, staff, Open for a day, Run a week[/cell]
+[cell]Side panel[/cell][cell]Holes (< > + -), fee, staff, clock (Pause, x1, x2, x3; Tab pauses)[/cell]
 [/table]"""
 
 const HELP_RIGHT := """[b]Playing it yourself (P)[/b]
