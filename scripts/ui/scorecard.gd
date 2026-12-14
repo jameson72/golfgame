@@ -44,6 +44,7 @@ func refresh(yards: Array, pars: Array, scores: Array, averages: Array, current:
 	_row("Par", n, func(i): return str(pars[i]), str(total_par), current)
 	_row("Score", n, func(i): return _score_text(scores[i], pars[i]),
 		(str(total_score) if all_scored else "-"), current)
+	reset_size.call_deferred()
 	_row("Average", n, func(i): return ("%.1f" % averages[i]) if averages[i] != null else "-",
 		(("%.1f" % total_avg) if all_avg else "-"), current)
 

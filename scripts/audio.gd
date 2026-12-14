@@ -24,21 +24,27 @@ var music_on := true
 
 
 func _ready() -> void:
+	for b in ["Music", "SFX", "Ambience"]:
+		if AudioServer.get_bus_index(b) == -1:
+			AudioServer.add_bus()
+			AudioServer.set_bus_name(AudioServer.bus_count - 1, b)
 	for n in SFX:
 		var path: String = ROOT + n + ".wav"
 		if ResourceLoader.exists(path):
 			_streams[n] = load(path)
 	for i in VOICES:
 		var p := AudioStreamPlayer.new()
+		p.bus = "SFX"
 		add_child(p)
 		_voices.append(p)
-	ambience = _loop("ambient_birds_loop.ogg", AMBIENCE_DB)
-	music = _loop("calm_course_loop.ogg", MUSIC_DB)
+	ambience = _loop("ambient_birds_loop.ogg", AMBIENCE_DB, "Ambience")
+	music = _loop("calm_course_loop.ogg", MUSIC_DB, "Music")
 
 
-func _loop(file: String, db: float) -> AudioStreamPlayer:
+func _loop(file: String, db: float, bus: String) -> AudioStreamPlayer:
 	var p := AudioStreamPlayer.new()
 	p.volume_db = db
+	p.bus = bus
 	add_child(p)
 	if ResourceLoader.exists(ROOT + file):
 		var s = load(ROOT + file)
@@ -65,3 +71,12 @@ func toggle_music() -> bool:
 	music_on = not music_on
 	music.stream_paused = not music_on
 	return music_on
+
+
+## Sets a bus ("Music", "SFX" or "Ambience") to a 0..1 volume (0 mutes it).
+func set_volume(bus: String, v: float) -> void:
+	var i := AudioServer.get_bus_index(bus)
+	if i == -1:
+		return
+	AudioServer.set_bus_mute(i, v <= 0.001)
+	AudioServer.set_bus_volume_db(i, linear_to_db(maxf(v, 0.001)))

@@ -12,6 +12,14 @@ New to Godot or git? Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.m
 1. Install Godot **4.3** or newer (the standard build, not .NET).
 2. In the Godot Project Manager choose **Import**, pick this folder's `project.godot`, then press **Run** (F5).
 
+## Menus and saving
+The game opens on a title screen: **New course** (a blank map, with first-time building tips), **Play the 9-hole
+sample**, **Load course**, **Settings** (music, sound and ambience volume; windowed, maximized or fullscreen,
+remembered in `user://settings.cfg`) and **Controls**. In the game, **Esc** opens the menu (resume, save, load,
+settings) and **F1** or the **?** button shows every control. There are three save slots
+(`user://slot_1.json` to `slot_3.json`); **Ctrl+S** saves to the slot in use. An old single save
+(`user://course.json`) shows up as slot 1 until slot 1 is saved over.
+
 ## Controls
 | Input | Does |
 | --- | --- |

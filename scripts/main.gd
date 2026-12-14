@@ -18,6 +18,9 @@ const Buildings = preload("res://scripts/sim/buildings.gd")
 const Goals = preload("res://scripts/sim/goals.gd")
 const PlayMode = preload("res://scripts/play/play_mode.gd")
 const Audio = preload("res://scripts/audio.gd")
+const Settings = preload("res://scripts/settings.gd")
+const Menus = preload("res://scripts/ui/menus.gd")
+const Tutorial = preload("res://scripts/ui/tutorial.gd")
 ## Toolbar icons, in tool order (terrains, then tee and cup).
 const TOOL_ICONS := [
 	preload("res://assets/ui/icon_rough.png"), preload("res://assets/ui/icon_fairway.png"),
@@ -38,7 +41,9 @@ const TOOL_RAISE := 10
 const TOOL_LOWER := 11
 const TOOL_LEVEL := 12
 const PAN_SPEED := 700.0
-const SAVE_PATH := "user://course.json"
+## Saves made before save slots; slot 1 falls back to it.
+const LEGACY_SAVE_PATH := "user://course.json"
+const SLOT_PATH := "user://slot_%d.json"
 const SIM_COUNT := 50
 ## Width of the side panel on the right, and the room the scorecard needs at the bottom.
 const SIDE_W := 270.0
@@ -110,6 +115,12 @@ var sfx: Node
 ## The building and club side panel (hidden while playing yourself).
 var side_panel: PanelContainer
 var top_bar: PanelContainer
+var ui_layer: CanvasLayer
+var settings = Settings.new()
+var menus: CanvasLayer
+var tutorial: PanelContainer
+## Save slot this course was loaded from or last saved to (0 = none yet).
+var current_slot := 0
 
 
 func _ready() -> void:
@@ -141,16 +152,69 @@ func _ready() -> void:
 	camera.make_current()
 	course.changed.connect(_on_course_changed)
 	_build_ui()
+	settings.load_file()
+	settings.apply_window()
+	sfx.set_volume("Music", settings.music)
+	sfx.set_volume("SFX", settings.sfx)
+	sfx.set_volume("Ambience", settings.ambience)
+	tutorial = Tutorial.new()
+	tutorial.host = self
+	ui_layer.add_child(tutorial)
+	tutorial.finished.connect(func() -> void:
+		settings.tutorial_done = true
+		settings.save_file())
+	menus = Menus.new()
+	menus.host = self
+	menus.settings = settings
+	add_child(menus)
+	# The 9-hole sample sits behind the title screen.
 	suppress_goals = true
-	course.build_sample_course()
+	course.build_sample_nine()
 	Goals.mark_met_without_reward(club, course)
 	suppress_goals = false
 	_focus_hole(0, false)
-	_log("[b]Welcome![/b] Paint terrain, place tees and cups, then press [b]Play round[/b].")
-	_log("Q and E rotate the view. Press [b]P[/b] to take a pro out and play the course yourself.")
-	_log("Set a green fee and press [b]Open for a day[/b] to let the public play. Building costs money unless Sandbox is on.")
-	_log("Play wears the greens: keep enough greenskeepers. [b]Goals[/b] (top bar) suggests what to aim for.")
 	_update_money()
+	menus.open_title()
+
+
+## Starts a fresh game: "blank" (an empty map) or "nine" (the 9-hole sample).
+func new_game(kind: String) -> void:
+	if play.active:
+		play.quit()
+	club = Club.new()
+	_sync_club_ui()
+	suppress_goals = true
+	if kind == "nine":
+		course.build_sample_nine()
+	else:
+		course.clear()
+	Goals.mark_met_without_reward(club, course)
+	suppress_goals = false
+	undo_stack.clear()
+	current_slot = 0
+	overlay.clear()
+	log_label.clear()
+	_log("[b]Welcome![/b] Paint terrain, place tees and cups, then press [b]Play round[/b].")
+	_log("Press [b]P[/b] to take a pro out and play the course yourself. [b]F1[/b] lists every control, [b]Esc[/b] opens the menu.")
+	_log("Set a green fee and press [b]Open for a day[/b] to let the public play. [b]Goals[/b] (top bar) suggests what to aim for.")
+	_update_money()
+	_refresh_panels()
+	view.queue_redraw()
+	_focus_hole(0, false)
+	if kind == "blank" and not settings.tutorial_done:
+		start_tutorial()
+
+
+func start_tutorial() -> void:
+	tutorial.start()
+
+
+## Fee, dues and staff boxes show the club's values (after a new game or a load).
+func _sync_club_ui() -> void:
+	fee_box.set_value_no_signal(club.green_fee_per_hole)
+	for id in staff_boxes:
+		staff_boxes[id].set_value_no_signal(club.staff.get(id, 0))
+	dues_box.set_value_no_signal(club.membership_dues)
 
 
 # --- UI ----------------------------------------------------------------------
@@ -158,6 +222,7 @@ func _ready() -> void:
 func _build_ui() -> void:
 	get_tree().root.theme = PixelTheme.make()
 	var layer := CanvasLayer.new()
+	ui_layer = layer
 	add_child(layer)
 
 	var top := PanelContainer.new()
@@ -213,6 +278,10 @@ func _build_ui() -> void:
 	bar.add_child(money_label)
 	bar.add_child(VSeparator.new())
 	_add_button(bar, "Goals", _show_goals)
+	_add_button(bar, "?", func() -> void: menus.toggle_help())
+	_add_button(bar, "Menu", func() -> void:
+		if not busy:
+			menus.open_pause())
 
 	# Side panel.
 	var side_bg := PanelContainer.new()
@@ -256,8 +325,10 @@ func _build_ui() -> void:
 		sample_menu.popup())
 	course_row.add_child(sample_button)
 	_add_button(course_row, "Clear", _on_clear)
-	_add_button(course_row, "Save", _on_save)
-	_add_button(course_row, "Load", _on_load)
+	_add_button(course_row, "Save", func() -> void: menus.open_slots("save"))
+	_add_button(course_row, "Load", func() -> void:
+		if not busy:
+			menus.open_slots("load"))
 
 	var play_row := HBoxContainer.new()
 	side.add_child(play_row)
@@ -411,6 +482,8 @@ func _layout() -> void:
 	scorecard.position = Vector2(4, vp.y - SCORECARD_H)
 	if play != null:
 		play.layout(vp)
+	if tutorial != null and tutorial.visible:
+		tutorial._place()
 
 
 func _swatch(c: Color) -> Texture2D:
@@ -461,6 +534,8 @@ func _on_course_changed() -> void:
 	_refresh_panels()
 	if not suppress_goals and not busy:
 		_check_goals({})
+	if tutorial != null:
+		tutorial.check()
 
 
 func _refresh_panels() -> void:
@@ -597,6 +672,8 @@ func _on_remove_hole() -> void:
 # --- Input -------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	if menus != null and menus.is_open():
+		return
 	if get_viewport().gui_get_focus_owner() is LineEdit:
 		return # typing a fee, not panning
 	var move := Vector2.ZERO
@@ -615,6 +692,20 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F1:
+		menus.toggle_help()
+		return
+	if menus.is_open():
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			menus.back()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and not play.active:
+		if not busy:
+			menus.open_pause()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_S and event.ctrl_pressed:
+		_quick_save()
+		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M:
 		_log("Music %s (M)." % ("on" if sfx.toggle_music() else "off"))
 		return
@@ -977,19 +1068,55 @@ func _on_clear() -> void:
 	overlay.clear()
 
 
-func _on_save() -> void:
-	var err := _save_game()
+func slot_path(n: int) -> String:
+	return SLOT_PATH % n
+
+
+func _slot_file(n: int) -> String:
+	var p := slot_path(n)
+	if not FileAccess.file_exists(p) and n == 1 and FileAccess.file_exists(LEGACY_SAVE_PATH):
+		return LEGACY_SAVE_PATH
+	return p
+
+
+func slot_exists(n: int) -> bool:
+	return FileAccess.file_exists(_slot_file(n))
+
+
+## {name, holes, day, money_text, saved} for a save slot, or {} when it's empty.
+func slot_info(n: int) -> Dictionary:
+	if not slot_exists(n):
+		return {}
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(_slot_file(n)))
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return {"name": "(unreadable save)"}
+	var meta: Dictionary = parsed.get("meta", {})
+	var c: Dictionary = parsed.get("course", parsed)
+	var cl: Dictionary = parsed.get("club", {})
+	return {
+		"name": meta.get("name", "Course"),
+		"holes": int(meta.get("holes", (c.get("holes", []) as Array).size())),
+		"day": int(cl.get("day", 1)),
+		"money_text": DayReport.money_text(int(cl.get("money", Club.START_MONEY))),
+		"saved": meta.get("saved", "before slots"),
+	}
+
+
+func save_slot(n: int) -> String:
+	var err := _save_game(slot_path(n))
 	if err == "":
-		_log("Course saved.")
-	else:
-		_log("[color=orange]Could not save: %s[/color]" % err)
+		current_slot = n
+		settings.last_slot = n
+		settings.save_file()
+		_log("Saved to slot %d." % n)
+	return err
 
 
-func _on_load() -> void:
-	if busy:
-		return
+func load_slot(n: int) -> String:
+	if play.active:
+		play.quit()
 	suppress_goals = true
-	var err := _load_game()
+	var err := _load_game(_slot_file(n))
 	if err == "" and club.goals_backfill:
 		Goals.mark_met_without_reward(club, course, false)
 		club.goals_backfill = false
@@ -998,26 +1125,44 @@ func _on_load() -> void:
 		# A loaded game has its own money and day, so earlier edits can't be undone.
 		undo_stack.clear()
 		overlay.clear()
-		_log("Course loaded (%d holes)." % course.hole_count())
+		current_slot = n
+		settings.last_slot = n
+		settings.save_file()
+		_log("Loaded slot %d (%d holes)." % [n, course.hole_count()])
+		view.queue_redraw()
 		_focus_hole(0)
+	return err
+
+
+## Ctrl+S: save to the slot in use, or pick one.
+func _quick_save() -> void:
+	if current_slot > 0:
+		var err := save_slot(current_slot)
+		if err != "":
+			_log("[color=orange]Could not save: %s[/color]" % err)
 	else:
-		_log("[color=orange]Could not load: %s[/color]" % err)
+		menus.open_slots("save")
 
 
-## Saves course and club together: {"course": ..., "club": ...}.
-func _save_game() -> String:
-	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+## Saves course and club together: {"meta": ..., "course": ..., "club": ...}.
+func _save_game(path: String) -> String:
+	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
 		return error_string(FileAccess.get_open_error())
-	f.store_string(JSON.stringify({"course": course.to_dict(), "club": club.to_dict()}, "\t"))
+	var meta := {
+		"name": "%d-hole course" % course.hole_count(),
+		"holes": course.hole_count(),
+		"saved": Time.get_datetime_string_from_system(false, true),
+	}
+	f.store_string(JSON.stringify({"meta": meta, "course": course.to_dict(), "club": club.to_dict()}, "\t"))
 	return ""
 
 
 ## Loads a save made by _save_game, or an older course-only save.
-func _load_game() -> String:
-	if not FileAccess.file_exists(SAVE_PATH):
+func _load_game(path: String) -> String:
+	if not FileAccess.file_exists(path):
 		return "no saved course yet"
-	var parsed = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return "save file is not valid JSON"
 	if not parsed.has("course"):
@@ -1027,10 +1172,7 @@ func _load_game() -> String:
 	var err: String = course.from_dict(parsed.course)
 	if err == "" and parsed.has("club"):
 		err = club.from_dict(parsed.club)
-		fee_box.set_value_no_signal(club.green_fee_per_hole)
-		for id in staff_boxes:
-			staff_boxes[id].set_value_no_signal(club.staff.get(id, 0))
-		dues_box.set_value_no_signal(club.membership_dues)
+		_sync_club_ui()
 	_update_money()
 	return err
 
@@ -1165,6 +1307,7 @@ func _on_play_yourself() -> void:
 		_log("[color=orange]Finish a hole (tee and cup) before playing it.[/color]")
 		return
 	play.choose_pro()
+	tutorial.check("played")
 
 
 func _on_play_hole() -> void:
@@ -1173,6 +1316,7 @@ func _on_play_hole() -> void:
 	busy = true
 	await _play_animated(course.current)
 	busy = false
+	tutorial.check("played")
 
 
 func _on_play_round() -> void:
