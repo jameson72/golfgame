@@ -1,0 +1,209 @@
+## Simulates one golfer playing the course's hole. Pure logic, no drawing, so it
+## can run instantly for many golfers or be replayed shot by shot with animation.
+## All tuning numbers here are first-pass GUESSES.
+extends RefCounted
+
+const T = preload("res://scripts/terrain.gd")
+
+const MAX_STROKES := 10 # golfer picks up after this many
+const TEE_CARRY := 25.0 # tiles (250 yds) with a driver
+const FAIRWAY_CARRY := 22.0 # tiles (220 yds) longest club off the deck
+
+## 0 = beginner, 1 = expert.
+var skill := 0.5
+
+
+## Returns {strokes, par, holed, shots: Array[Dictionary]}.
+## Each shot: {from, land, rest, kind ("full"/"putt"), club, lie, outcome, yards, holed, penalty}.
+func play(course, rng: RandomNumberGenerator) -> Dictionary:
+	var cup: Vector2 = course.cell_center(course.cup)
+	var pos: Vector2 = course.cell_center(course.tee)
+	var strokes := 0
+	var shots: Array = []
+	var holed := false
+
+	while strokes < MAX_STROKES:
+		var on_tee := shots.is_empty()
+		var lie: int = course.get_at(pos)
+		var d := pos.distance_to(cup)
+		var shot: Dictionary
+		if not on_tee and (lie == T.GREEN or (lie == T.FAIRWAY and d < 1.5)):
+			shot = _putt(course, pos, cup, lie, rng)
+		else:
+			shot = _full_shot(course, pos, cup, lie, on_tee, rng)
+		strokes += 1 + int(shot.penalty)
+		shots.append(shot)
+		pos = shot.rest
+		if shot.holed:
+			holed = true
+			break
+
+	return {"strokes": strokes, "par": course.par(), "holed": holed, "shots": shots}
+
+
+func _putt(course, pos: Vector2, cup: Vector2, lie: int, rng: RandomNumberGenerator) -> Dictionary:
+	var d_ft: float = pos.distance_to(cup) * course.YARDS_PER_TILE * 3.0
+	var p := 1.0 / (1.0 + pow(d_ft / 9.0, 2.0))
+	p = clampf(p * lerpf(0.85, 1.1, skill), 0.0, 0.99)
+	if d_ft < 1.0:
+		p = 1.0
+	var shot := {
+		"from": pos, "land": pos, "rest": cup, "kind": "putt", "club": "Putter",
+		"lie": T.NAMES[lie], "outcome": "", "yards": 0, "holed": false, "penalty": 0,
+		"feet": roundi(d_ft),
+	}
+	if rng.randf() < p:
+		shot.holed = true
+		shot.outcome = "Holed"
+		return shot
+	var miss_ft := maxf(0.8, d_ft * rng.randf_range(0.04, 0.2) * lerpf(1.4, 0.8, skill))
+	var line := (cup - pos).normalized()
+	var past := 1.0 if rng.randf() < 0.6 else -1.0
+	var rest := cup + line.rotated(rng.randf_range(-0.6, 0.6)) * past * (miss_ft / 30.0)
+	var rest_lie: int = course.get_at(rest)
+	if rest_lie == -1 or rest_lie == T.WATER:
+		rest = cup - line * (miss_ft / 30.0)
+	shot.rest = rest
+	shot.outcome = "Missed, %d ft left" % roundi(rest.distance_to(cup) * 30.0)
+	return shot
+
+
+func _full_shot(course, pos: Vector2, cup: Vector2, lie: int, on_tee: bool, rng: RandomNumberGenerator) -> Dictionary:
+	var lie_spread: float = 1.0 if on_tee else T.LIE_SPREAD[lie]
+	var max_carry: float = TEE_CARRY if on_tee else FAIRWAY_CARRY * T.LIE_DISTANCE[lie]
+	max_carry *= lerpf(0.85, 1.05, skill)
+	var spread_deg := lerpf(8.0, 2.5, skill) * lie_spread
+	var dist_sd := lerpf(0.10, 0.035, skill) * lie_spread
+
+	var target := choose_target(course, pos, cup, max_carry, spread_deg)
+	var aim := target - pos
+	var planned := aim.length()
+	var dir := aim.normalized().rotated(deg_to_rad(rng.randfn(0.0, spread_deg)))
+	var carry := maxf(0.2, planned * (1.0 + rng.randfn(0.0, dist_sd)))
+	var land := pos + dir * carry
+
+	var shot := {
+		"from": pos, "land": land, "rest": land, "kind": "full",
+		"club": club_name(planned * course.YARDS_PER_TILE, on_tee),
+		"lie": "Tee" if on_tee else T.NAMES[lie], "outcome": "",
+		"yards": roundi(carry * course.YARDS_PER_TILE), "holed": false, "penalty": 0,
+	}
+
+	var land_lie: int = course.get_at(land)
+	if land_lie == -1:
+		shot.penalty = 1
+		shot.rest = pos # replay from the same spot
+		shot.outcome = "Out of bounds, +1"
+		return shot
+	if land_lie == T.WATER:
+		shot.penalty = 1
+		shot.rest = _drop_from_water(course, land, pos)
+		shot.outcome = "Water, +1"
+		return shot
+
+	# Roll out, stopping early in sand, trees, water edge or the map edge.
+	var roll: float = carry * T.ROLL[land_lie]
+	var rest := land
+	var step := 0.2
+	var travelled := 0.0
+	while travelled < roll:
+		var nxt := rest + dir * minf(step, roll - travelled)
+		var t: int = course.get_at(nxt)
+		if t == -1 or t == T.WATER:
+			break
+		rest = nxt
+		travelled += step
+		if rest.distance_to(cup) < 0.12:
+			shot.rest = cup
+			shot.holed = true
+			shot.outcome = "Holed out!"
+			return shot
+		if t == T.SAND or t == T.TREES:
+			break
+	if rest.distance_to(cup) < 0.12:
+		rest = cup
+		shot.holed = true
+		shot.outcome = "Holed out!"
+	shot.rest = rest
+	if not shot.holed:
+		shot.outcome = T.NAMES[course.get_at(rest)]
+	return shot
+
+
+## Picks where to aim: the spot that leaves the least distance to the cup,
+## plus a cost for the terrain likely to be hit given the golfer's spread.
+func choose_target(course, pos: Vector2, cup: Vector2, max_carry: float, spread_deg: float) -> Vector2:
+	var to_cup := cup - pos
+	var d := to_cup.length()
+	var base := to_cup.angle()
+	var candidates: Array[Vector2] = []
+	if d <= max_carry:
+		candidates.append(cup)
+	for ai in range(-9, 10):
+		var a := base + deg_to_rad(ai * 5.0)
+		for di in range(1, 11):
+			var dist := max_carry * (0.25 + 0.75 * di / 10.0)
+			if dist > d + 1.5:
+				continue
+			candidates.append(pos + Vector2.from_angle(a) * dist)
+
+	var best := pos + to_cup.normalized() * minf(d, max_carry)
+	var best_score := INF
+	for c in candidates:
+		var r := maxf(0.4, pos.distance_to(c) * tan(deg_to_rad(spread_deg)))
+		var risk := 0.0
+		for o in [Vector2.ZERO, Vector2(r, 0), Vector2(-r, 0), Vector2(0, r), Vector2(0, -r)]:
+			risk += _avoid_at(course, c + o)
+		var score := c.distance_to(cup) + risk / 5.0
+		if score < best_score:
+			best_score = score
+			best = c
+	return best
+
+
+func _avoid_at(course, p: Vector2) -> float:
+	var t: int = course.get_at(p)
+	if t == -1:
+		return T.OUT_OF_BOUNDS_AVOID
+	return T.AVOID[t]
+
+
+func _drop_from_water(course, land: Vector2, from: Vector2) -> Vector2:
+	var back := (from - land).normalized()
+	var p := land
+	for i in 200:
+		p += back * 0.25
+		var t: int = course.get_at(p)
+		if t != T.WATER and t != -1:
+			return p + back * 0.3
+	return from
+
+
+static func club_name(yards: float, on_tee: bool) -> String:
+	if on_tee and yards >= 220.0:
+		return "Driver"
+	if yards >= 200.0:
+		return "3 Wood"
+	if yards >= 170.0:
+		return "5 Iron"
+	if yards >= 140.0:
+		return "7 Iron"
+	if yards >= 110.0:
+		return "9 Iron"
+	if yards >= 45.0:
+		return "Wedge"
+	return "Chip"
+
+
+static func score_name(strokes: int, par: int) -> String:
+	if strokes == 1:
+		return "Hole in one!"
+	match strokes - par:
+		-3: return "Albatross"
+		-2: return "Eagle"
+		-1: return "Birdie"
+		0: return "Par"
+		1: return "Bogey"
+		2: return "Double bogey"
+		3: return "Triple bogey"
+	return "%+d" % (strokes - par)
