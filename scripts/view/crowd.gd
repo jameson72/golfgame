@@ -12,6 +12,10 @@ const BALL_SHADOW = preload("res://assets/objects/ball_shadow.png")
 
 const CHARACTERS := ["golfer_a", "golfer_b", "golfer_c", "golfer_d"]
 const DayTimeline = preload("res://scripts/sim/day_timeline.gd")
+const MOWERS := [
+	preload("res://assets/objects/mower_push_se.png"), preload("res://assets/objects/mower_push_sw.png"),
+	preload("res://assets/objects/mower_push_nw.png"), preload("res://assets/objects/mower_push_ne.png"),
+]
 const FRAME_TIME := DayTimeline.FRAME_TIME
 const WALK_FRAME_TIME := 0.12
 
@@ -95,7 +99,7 @@ func _current_seg(actor: Dictionary) -> Dictionary:
 	elif s.anim != "idle":
 		frame = int((time - s.t0) / FRAME_TIME)
 	return {"anim": s.anim, "pos": s.a.lerp(s.b, u), "face": s.face, "frame": frame,
-		"thought": s.thought, "age": time - s.t0, "left": s.t1 - time}
+		"thought": s.thought, "age": time - s.t0, "left": s.t1 - time, "tool": s.get("tool", "")}
 
 
 ## Golfer sprites for the objects layer, so they sort among the trees.
@@ -116,7 +120,27 @@ func sprites() -> Array:
 		var f := CharacterSprites.frame(actor.chars, feet, face, anim, frame)
 		f.depth = feet.y
 		out.append(f)
+		if s.get("tool", "") == "mower":
+			out.append(_mower(s.pos, s.face))
 	return out
+
+
+## A push mower just ahead of a greenskeeper, facing the way they walk.
+func _mower(pos: Vector2, face: Vector2) -> Dictionary:
+	var ahead: Vector2 = pos + face.normalized() * 0.45
+	var p: Vector2 = view.tile_to_screen(ahead)
+	var d: Vector2 = view.tile_to_screen(pos + face) - view.tile_to_screen(pos)
+	var q := 0 # se
+	if d.x < 0.0 and d.y >= 0.0:
+		q = 1 # sw
+	elif d.x < 0.0:
+		q = 2 # nw
+	elif d.y < 0.0:
+		q = 3 # ne
+	var tex: Texture2D = MOWERS[q]
+	var top_left := p - Vector2(floorf(tex.get_width() * 0.5), tex.get_height() - 4)
+	return {"texture": tex, "rect": Rect2(top_left, tex.get_size()), "src": Rect2(Vector2.ZERO, tex.get_size()),
+		"depth": p.y}
 
 
 func _draw() -> void:

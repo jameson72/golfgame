@@ -8,6 +8,8 @@
 ## about one minute of game time. All timings are GUESSES for feel.
 extends RefCounted
 
+const T = preload("res://scripts/sim/terrain.gd")
+
 const START_GAP := 8.0 # seconds between golfers arriving at the first tee
 const WALK_SPEED := 5.0 # tiles per second
 const FRAME_TIME := 0.08 # per swing or putt frame
@@ -135,12 +137,29 @@ static func add_staff(tl: Dictionary, course, staff: Dictionary) -> void:
 		var j := k
 		while t < end_time:
 			var hole: Dictionary = course.holes[by_condition[j % by_condition.size()]]
-			var spot: Vector2 = course.cell_center(hole.cup) + Vector2(1.2 - k * 0.8, 1.0)
-			t = _walk(astar, actor, pos, spot, t)
-			pos = spot
+			# Mow the approach: a few slow passes back and forth with a push mower,
+			# a little short of the green so golfers aren't crowded.
+			var dir := Vector2(1, 0) if j % 2 == 0 else Vector2(0, 1)
+			var cup_c: Vector2 = course.cell_center(hole.cup)
+			var centre: Vector2 = cup_c + (course.cell_center(hole.tee) - cup_c).normalized() * 4.5
+			for pass_i in 4:
+				var off := Vector2(-dir.y, dir.x) * (pass_i - 1.5) * 0.7
+				var a: Vector2 = centre + off - dir * 1.6
+				var b: Vector2 = centre + off + dir * 1.6
+				if pass_i % 2 == 1:
+					var tmp := a
+					a = b
+					b = tmp
+				if not _mowable(course, a) or not _mowable(course, b) or not _mowable(course, (a + b) * 0.5):
+					continue
+				t = _walk(astar, actor, pos, a, t)
+				_seg(actor, t, t + 2.4, "walk", a, b, b - a)
+				actor.segs[-1].tool = "mower"
+				pos = b
+				t += 2.4
 			var said := "Fixing ball marks." if j % 3 == 0 else ""
-			_seg(actor, t, t + 12.0, "idle", pos, pos, Vector2(-1, -1), said)
-			t += 12.0
+			_seg(actor, t, t + 3.0, "idle", pos, pos, Vector2(-1, -1), said)
+			t += 3.0
 			j += 1
 		actor.end = end_time
 		tl.actors.append(actor)
@@ -161,6 +180,12 @@ static func add_staff(tl: Dictionary, course, staff: Dictionary) -> void:
 			j += 1
 		actor.end = end_time
 		tl.actors.append(actor)
+
+
+## Somewhere a mower can go: on the map, dry, not in trees, sand or a building.
+static func _mowable(course, p: Vector2) -> bool:
+	var t: int = course.play_at(p)
+	return t != -1 and WALK_COST[t] > 0.0 and t != T.SAND and t != T.TREES
 
 
 static func _staff_actor(job: String, k: int) -> Dictionary:
