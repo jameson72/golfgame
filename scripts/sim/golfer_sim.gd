@@ -77,7 +77,7 @@ func _putt(course, pos: Vector2, cup: Vector2, lie: int, rng: RandomNumberGenera
 		shot.holed = true
 		shot.outcome = "Holed"
 		return shot
-	var miss_ft := maxf(0.8, d_ft * rng.randf_range(0.03, 0.12) * lerpf(1.4, 0.8, skill) * lerpf(1.5, 1.0, condition)) # GUESS
+	var miss_ft := maxf(0.8, d_ft * rng.randf_range(0.03, 0.12) * lerpf(1.2, 0.8, skill) * lerpf(1.5, 1.0, condition)) # GUESS
 	var line := (cup - pos).normalized()
 	var past := 1.0 if rng.randf() < 0.6 else -1.0
 	var rest := cup + line.rotated(rng.randf_range(-0.6, 0.6)) * past * (miss_ft / 30.0)
