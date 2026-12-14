@@ -21,6 +21,7 @@ const LAYERS := [
 	[2, [T.GREEN]],
 	[3, [T.SAND]],
 	[4, [T.WATER]],
+	[5, [T.PATH]],
 ]
 
 const TREE_TEXTURES := [

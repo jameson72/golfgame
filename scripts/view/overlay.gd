@@ -16,8 +16,27 @@ const GOLFER := [
 	preload("res://assets/characters/golfer_a/idle_north.png"),
 	preload("res://assets/characters/golfer_a/idle_north-east.png"),
 ]
-## Golfer frames are 48x48; the feet sit about here.
+## Golfer idle frames are 48x48; the feet sit about here.
 const GOLFER_FEET := Vector2(24, 46)
+## Animation strips, square frames side by side, for the four diagonal (grid)
+## directions. "feet" is where the feet sit inside one frame.
+const STRIPS := {
+	"walk": {"feet": Vector2(40, 64), "dirs": [
+		preload("res://assets/characters/golfer_a/walk_south-east_strip.png"),
+		preload("res://assets/characters/golfer_a/walk_south-west_strip.png"),
+		preload("res://assets/characters/golfer_a/walk_north-west_strip.png"),
+		preload("res://assets/characters/golfer_a/walk_north-east_strip.png")]},
+	"swing": {"feet": Vector2(34, 56), "dirs": [
+		preload("res://assets/characters/golfer_a/swing_south-east_strip.png"),
+		preload("res://assets/characters/golfer_a/swing_south-west_strip.png"),
+		preload("res://assets/characters/golfer_a/swing_north-west_strip.png"),
+		preload("res://assets/characters/golfer_a/swing_north-east_strip.png")]},
+	"putt": {"feet": Vector2(34, 56), "dirs": [
+		preload("res://assets/characters/golfer_a/putt_south-east_strip.png"),
+		preload("res://assets/characters/golfer_a/putt_south-west_strip.png"),
+		preload("res://assets/characters/golfer_a/putt_north-west_strip.png"),
+		preload("res://assets/characters/golfer_a/putt_north-east_strip.png")]},
+}
 
 var view # course_view.gd
 var ball := Vector2.ZERO # tile units
@@ -26,9 +45,15 @@ var show_ball := false
 var golfer := Vector2.ZERO
 var golfer_facing := Vector2(1, 0) # tile units, direction the golfer looks
 var show_golfer := false
+## "idle", or a key of STRIPS; golfer_frame picks the frame in the strip.
+var golfer_anim := "idle"
+var golfer_frame := 0
 var trails: Array = [] # [from, land, rest, is_penalty]
 var splash := Vector2.ZERO
 var splash_time := 0.0
+## Brush preview: cells under the mouse, drawn as outlines. Empty = none.
+var hover_cells: Array = []
+var hover_color := Color(1, 1, 1, 0.6)
 var thought := ""
 var thought_time := 0.0
 
@@ -46,6 +71,17 @@ func set_golfer(p: Vector2, facing: Vector2) -> void:
 		golfer_facing = facing
 	show_golfer = true
 	queue_redraw()
+
+
+func set_golfer_anim(anim: String, frame: int) -> void:
+	golfer_anim = anim
+	golfer_frame = frame
+	queue_redraw()
+
+
+func strip_length(anim: String) -> int:
+	var tex: Texture2D = STRIPS[anim].dirs[0]
+	return tex.get_width() / tex.get_height()
 
 
 func add_trail(from: Vector2, land: Vector2, rest: Vector2, penalty: bool) -> void:
@@ -69,6 +105,7 @@ func clear() -> void:
 	trails.clear()
 	show_ball = false
 	show_golfer = false
+	golfer_anim = "idle"
 	thought_time = 0.0
 	queue_redraw()
 
@@ -80,9 +117,22 @@ func _process(delta: float) -> void:
 		queue_redraw()
 
 
+func set_hover(cells: Array, color: Color) -> void:
+	hover_cells = cells
+	hover_color = color
+	queue_redraw()
+
+
 func _draw() -> void:
 	if view == null:
 		return
+	for c in hover_cells:
+		var p := Vector2(c)
+		var pts := PackedVector2Array([
+			view.tile_to_screen(p), view.tile_to_screen(p + Vector2(1, 0)),
+			view.tile_to_screen(p + Vector2(1, 1)), view.tile_to_screen(p + Vector2(0, 1))])
+		pts.append(pts[0])
+		draw_polyline(pts, hover_color, 1.0)
 	for tr in trails:
 		var a: Vector2 = view.tile_to_screen(tr[0])
 		var b: Vector2 = view.tile_to_screen(tr[1])
@@ -97,8 +147,24 @@ func _draw() -> void:
 	if show_golfer:
 		golfer_screen = view.tile_to_screen(golfer) + Vector2(-8, 0)
 		var face: Vector2 = view.tile_to_screen(golfer + golfer_facing) - view.tile_to_screen(golfer)
-		var idx := posmod(roundi(face.angle() / (PI / 4.0)), 8)
-		draw_texture(GOLFER[idx], golfer_screen - GOLFER_FEET)
+		if golfer_anim == "idle" or not STRIPS.has(golfer_anim):
+			var idx := posmod(roundi(face.angle() / (PI / 4.0)), 8)
+			draw_texture(GOLFER[idx], golfer_screen - GOLFER_FEET)
+		else:
+			# Strips only have the four diagonals: SE, SW, NW, NE by screen quadrant.
+			var q := 0
+			if face.x < 0.0 and face.y >= 0.0:
+				q = 1
+			elif face.x < 0.0:
+				q = 2
+			elif face.y < 0.0:
+				q = 3
+			var strip: Dictionary = STRIPS[golfer_anim]
+			var tex: Texture2D = strip.dirs[q]
+			var cell := float(tex.get_height())
+			var n := int(tex.get_width() / cell)
+			var src := Rect2(clampi(golfer_frame, 0, n - 1) * cell, 0, cell, cell)
+			draw_texture_rect_region(tex, Rect2(golfer_screen - strip.feet, Vector2(cell, cell)), src)
 
 	if splash_time > 0.0:
 		var s: Vector2 = view.tile_to_screen(splash)

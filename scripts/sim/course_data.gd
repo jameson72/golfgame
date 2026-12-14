@@ -263,6 +263,10 @@ func build_sample_course() -> void:
 	_paint_capsule(Vector2(30, 1), Vector2(46, 2), 1.2, T.TREES)
 	_paint_disc(Vector2(4, 20), 2.5, T.WATER)
 
+	# Cart paths from each green to the next tee.
+	_paint_path([Vector2(45.5, 28.5), Vector2(47.5, 30.5)], 1.0, T.PATH)
+	_paint_path([Vector2(55.5, 13.5), Vector2(57.5, 10.5)], 1.0, T.PATH)
+
 	holes = [
 		{"tee": Vector2i(5, 38), "cup": Vector2i(42, 26)},
 		{"tee": Vector2i(48, 31), "cup": Vector2i(52, 14)},

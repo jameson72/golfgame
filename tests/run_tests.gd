@@ -101,7 +101,7 @@ func _pair_for_yards(c, target: int) -> Array:
 
 func _test_terrain_tables() -> bool:
 	var n: int = T.NAMES.size()
-	_expect_eq(n, 6, "terrain count")
+	_expect_eq(n, T.PATH + 1, "terrain count matches the enum")
 	for arr in [T.COLORS, T.LIE_DISTANCE, T.LIE_SPREAD, T.ROLL, T.AVOID]:
 		_expect_eq(arr.size(), n, "table size")
 	return true

@@ -5,7 +5,7 @@ Usage: python3 tools/build_assets.py <design folder> <repo root>
 Ground: the transition tilesets (X to rough, 16 corner masks each) become one atlas,
 assets/tiles/ground_atlas.png, 16 columns x 5 rows of 32x16 diamonds:
   row 0: rough (mask 0 of fairway_rough), drawn under everything
-  rows 1-4: fairway, green, sand, water overlays, one column per corner mask.
+  rows 1-5: fairway, green, sand, water, cart path overlays, one column per corner mask.
 In the overlays every pixel whose colour belongs to the rough palette is made
 transparent, so the layers can be stacked: rough, then fairway, green, sand, water.
 
@@ -19,12 +19,14 @@ import sys
 import numpy as np
 from PIL import Image
 
-LAYERS = ["fairway_rough", "green_rough", "bunker_rough", "water_rough"]
+LAYERS = ["fairway_rough", "green_rough", "bunker_rough", "water_rough", "path_rough"]
 OBJECTS = [
     "tree_round_a", "tree_round_b", "tree_round_c", "tree_round_d",
     "tree_pine_a", "tree_pine_b",
     "flagstick", "tee_markers_red", "ball", "ball_shadow",
 ]
+GOLFER_STRIPS = ["walk", "swing", "putt"]
+DIAGONALS = ["south-east", "south-west", "north-east", "north-west"]
 GOLFER_DIRS = ["south", "south-west", "west", "north-west", "north", "north-east", "east", "south-east"]
 
 
@@ -37,7 +39,7 @@ def main(design, repo):
     rough = load(os.path.join(tr, "fairway_rough", "fairway_rough_00.png"))
     palette = {tuple(c) for c in rough[rough[..., 3] > 0][:, :3].tolist()}
 
-    atlas = np.zeros((16 * 5, 32 * 16, 4), np.uint8)
+    atlas = np.zeros((16 * (len(LAYERS) + 1), 32 * 16, 4), np.uint8)
     atlas[0:16, 0:32] = rough
     for row, name in enumerate(LAYERS, start=1):
         for mask in range(1, 16):
@@ -61,6 +63,10 @@ def main(design, repo):
     for d in GOLFER_DIRS:
         shutil.copy(os.path.join(design, "characters", "golfer_a", "idle_%s.png" % d),
                     os.path.join(out, "idle_%s.png" % d))
+    for kind in GOLFER_STRIPS:
+        for d in DIAGONALS:
+            name = "%s_%s_strip.png" % (kind, d)
+            shutil.copy(os.path.join(design, "characters", "golfer_a", name), os.path.join(out, name))
 
 
 if __name__ == "__main__":

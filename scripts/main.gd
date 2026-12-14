@@ -9,8 +9,8 @@ const CourseView = preload("res://scripts/view/course_view.gd")
 const OverlayScript = preload("res://scripts/view/overlay.gd")
 const Scorecard = preload("res://scripts/ui/scorecard.gd")
 
-const TOOL_TEE := 6
-const TOOL_CUP := 7
+const TOOL_TEE := 7
+const TOOL_CUP := 8
 const PAN_SPEED := 700.0
 const SAVE_PATH := "user://course.json"
 const SIM_COUNT := 50
@@ -166,7 +166,7 @@ func _build_ui() -> void:
 	side.add_child(log_label)
 
 	var help := Label.new()
-	help.text = "Left drag: paint / place   Right drag: erase\nMiddle drag or WASD: pan   Wheel: zoom\nQ / E: rotate   Space: play hole"
+	help.text = "Keys 1-9: tools   Left drag: paint / place\nRight drag: erase   Middle drag or WASD: pan\nWheel: zoom   Q / E: rotate   Space: play hole"
 	help.add_theme_font_size_override("font_size", 11)
 	help.modulate = Color(1, 1, 1, 0.7)
 	side.add_child(help)
@@ -231,7 +231,7 @@ func _refresh_panels() -> void:
 	hole_label.text = "Hole %d of %d" % [i + 1, course.hole_count()]
 	var problem: String = course.hole_problem(i)
 	if not course.hole_ready(i):
-		status_label.text = "Place a tee (7) and a cup (8) for this hole."
+		status_label.text = "Place a tee (8) and a cup (9) for this hole."
 	else:
 		status_label.text = "%d yards, par %d" % [course.hole_yards_of(i), course.par_of(i)]
 		if problem != "":
@@ -332,7 +332,7 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k: int = event.keycode
-		if k >= KEY_1 and k <= KEY_8:
+		if k >= KEY_1 and k <= KEY_9:
 			_select_tool(k - KEY_1)
 		elif k == KEY_SPACE:
 			_on_play_hole()
@@ -369,6 +369,23 @@ func _unhandled_input(event: InputEvent) -> void:
 			camera.position -= mm.relative / camera.zoom.x
 		elif painting:
 			_apply_at_mouse()
+		_update_hover()
+
+
+## Outline the cells the brush (or tee/cup tool) would change.
+func _update_hover() -> void:
+	var cell: Vector2i = view.screen_to_cell(view.get_local_mouse_position())
+	if busy or not course.in_bounds(cell):
+		overlay.set_hover([], Color.WHITE)
+		return
+	var cells: Array = []
+	var r := 0 if current_tool >= TOOL_TEE else brush - 1
+	for dy in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			if dx * dx + dy * dy <= r * r + r and course.in_bounds(cell + Vector2i(dx, dy)):
+				cells.append(cell + Vector2i(dx, dy))
+	var col: Color = T.COLORS[current_tool] if current_tool < TOOL_TEE else Color.WHITE
+	overlay.set_hover(cells, col.lightened(0.4))
 
 
 func _apply_at_mouse() -> void:
@@ -506,11 +523,18 @@ func _animate_shot(shot: Dictionary) -> void:
 	var rest: Vector2 = shot.rest
 	overlay.set_golfer(from, land - from)
 	overlay.set_ball(from, 0.0)
-	await get_tree().create_timer(0.25).timeout
+	await get_tree().create_timer(0.15).timeout
+
+	var putt: bool = shot.kind == "putt"
+	var anim := "putt" if putt else "swing"
+	var frames: int = overlay.strip_length(anim)
+	var impact := 3 if putt else 4 # frame where the club meets the ball
+	await _play_frames(anim, 0, impact, 0.08)
+	_play_frames(anim, impact + 1, frames - 1, 0.08) # follow-through runs while the ball flies
 
 	var tw := create_tween()
 	var carry := from.distance_to(land)
-	if shot.kind == "putt":
+	if putt:
 		tw.tween_method(func(t: float) -> void: overlay.set_ball(from.lerp(rest, ease(t, 0.4)), 0.0),
 			0.0, 1.0, 0.4 + from.distance_to(rest) * 1.5)
 		await tw.finished
@@ -530,7 +554,37 @@ func _animate_shot(shot: Dictionary) -> void:
 			overlay.show_ball = false
 			await get_tree().create_timer(0.6).timeout
 			overlay.set_ball(rest, 0.0)
-	await get_tree().create_timer(0.3).timeout
+	await get_tree().create_timer(0.2).timeout
+	await _walk(from, rest)
+
+
+## Plays frames first..last of a golfer animation strip.
+func _play_frames(anim: String, first: int, last: int, frame_time: float) -> void:
+	for f in range(first, last + 1):
+		overlay.set_golfer_anim(anim, f)
+		await get_tree().create_timer(frame_time).timeout
+
+
+## The golfer walks from a to b at a brisk (sped up) pace.
+func _walk(a: Vector2, b: Vector2) -> void:
+	var dist := a.distance_to(b)
+	if dist < 0.3:
+		overlay.set_golfer(b, b - a)
+		overlay.set_golfer_anim("idle", 0)
+		return
+	var speed := clampf(dist * 0.8, 4.0, 14.0) # tiles per second
+	var steps: int = overlay.strip_length("walk")
+	var t := 0.0
+	var dur := dist / speed
+	var frame := 0
+	while t < dur:
+		overlay.set_golfer(a.lerp(b, t / dur), b - a)
+		overlay.set_golfer_anim("walk", frame % steps)
+		frame += 1
+		await get_tree().create_timer(0.1).timeout
+		t += 0.1
+	overlay.set_golfer(b, b - a)
+	overlay.set_golfer_anim("idle", 0)
 
 
 func _on_sim_many() -> void:
