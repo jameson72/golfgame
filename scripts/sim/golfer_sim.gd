@@ -7,6 +7,12 @@ const T = preload("res://scripts/sim/terrain.gd")
 
 const MAX_STROKES := 10 # golfer picks up after this many
 const TEE_CARRY := 26.0 # tiles (260 yds) with a driver, for an expert
+## Share of the flight at each end where the ball is below treetop height. GUESS
+const LOW_FLIGHT := 0.12
+## Chance a ball that meets a tree is stopped by it. GUESS
+const TREE_HIT_CHANCE := 0.6
+## How much the golfer dislikes a line through low trees (same units as AVOID x5). GUESS
+const TREE_LINE_AVOID := 30.0
 ## Chance of a mishit on a full shot, for a beginner and an expert. GUESS
 const MISHIT_BEGINNER := 0.18
 const MISHIT_EXPERT := 0.01
@@ -102,8 +108,18 @@ func _full_shot(course, pos: Vector2, cup: Vector2, lie: int, on_tee: bool, rng:
 		"club": club_name(planned * course.YARDS_PER_TILE, on_tee),
 		"lie": "Tee" if on_tee else T.NAMES[lie], "outcome": "",
 		"yards": roundi(carry * course.YARDS_PER_TILE), "holed": false, "penalty": 0,
-		"mishit": mishit,
+		"mishit": mishit, "tree_hit": false,
 	}
+
+	# Trees near the start or end of the flight, where the ball is low, can stop it.
+	var hit := _tree_hit(course, pos, land)
+	if hit != Vector2(-1, -1) and rng.randf() < TREE_HIT_CHANCE:
+		var back := (pos - hit).normalized()
+		land = hit + back * rng.randf_range(0.2, 1.0)
+		shot.land = land
+		shot.rest = land
+		shot.yards = roundi(pos.distance_to(land) * course.YARDS_PER_TILE)
+		shot.tree_hit = true
 
 	var land_lie: int = course.get_at(land)
 	if land_lie == -1:
@@ -143,6 +159,8 @@ func _full_shot(course, pos: Vector2, cup: Vector2, lie: int, on_tee: bool, rng:
 	shot.rest = rest
 	if not shot.holed:
 		shot.outcome = T.NAMES[course.get_at(rest)]
+		if shot.tree_hit:
+			shot.outcome = "Hit a tree, " + shot.outcome.to_lower()
 	return shot
 
 
@@ -170,11 +188,33 @@ func choose_target(course, pos: Vector2, cup: Vector2, max_carry: float, spread_
 		var risk := 0.0
 		for o in [Vector2.ZERO, Vector2(r, 0), Vector2(-r, 0), Vector2(0, r), Vector2(0, -r)]:
 			risk += _avoid_at(course, c + o)
+		if _tree_hit(course, pos, c) != Vector2(-1, -1):
+			risk += TREE_LINE_AVOID
 		var score := c.distance_to(cup) + risk / 5.0
 		if score < best_score:
 			best_score = score
 			best = c
 	return best
+
+
+## First tree the ball passes while it is low (near the start or the end of the
+## flight), or (-1, -1). The golfer's own spot and the tile around it don't count,
+## so a ball in the trees can be played out.
+func _tree_hit(course, from: Vector2, to: Vector2) -> Vector2:
+	var d := from.distance_to(to)
+	if d < 0.5:
+		return Vector2(-1, -1)
+	var steps := int(d / 0.25)
+	for i in range(1, steps + 1):
+		var u := float(i) / steps
+		if u > LOW_FLIGHT and u < 1.0 - LOW_FLIGHT:
+			continue
+		var p := from.lerp(to, u)
+		if p.distance_to(from) < 1.2:
+			continue
+		if course.get_at(p) == T.TREES:
+			return p
+	return Vector2(-1, -1)
 
 
 func _avoid_at(course, p: Vector2) -> float:

@@ -8,7 +8,7 @@ const GolferSim = preload("res://scripts/sim/golfer_sim.gd")
 
 ## Facts about a played hole that thoughts (and later ratings) can use.
 static func summarize(result: Dictionary) -> Dictionary:
-	var f := {"water": 0, "oob": 0, "sand": 0, "trees": 0, "putts": 0, "long_putt_made": false}
+	var f := {"water": 0, "oob": 0, "sand": 0, "trees": 0, "tree_hits": 0, "putts": 0, "long_putt_made": false}
 	for s in result.shots:
 		if s.kind == "putt":
 			f.putts += 1
@@ -18,6 +18,8 @@ static func summarize(result: Dictionary) -> Dictionary:
 			f.water += 1
 		elif s.outcome.begins_with("Out of bounds"):
 			f.oob += 1
+		if s.get("tree_hit", false):
+			f.tree_hits += 1
 		if s.lie == "Sand":
 			f.sand += 1
 		elif s.lie == "Trees":
@@ -44,6 +46,8 @@ static func hole_thought(result: Dictionary, rng: RandomNumberGenerator) -> Stri
 		options = ["Who put that pond there?", "That water ate my ball.", "Note to self: aim away from the water."]
 	elif f.oob > 0:
 		options = ["Out of bounds? The edge came up fast.", "I need a few more balls."]
+	elif f.tree_hits > 0:
+		options = ["That tree came out of nowhere.", "Clipped a branch. Typical."]
 	elif f.trees > 0:
 		options = ["Stuck in the trees again.", "Those trees are a bit tight."]
 	elif f.sand > 1:
