@@ -140,7 +140,17 @@ func _fill_menu() -> void:
 		_button(_menu_box, "Save course...", func() -> void: open_slots("save"))
 	elif settings.last_slot > 0 and host.slot_exists(settings.last_slot):
 		_button(_menu_box, "Continue (slot %d)" % settings.last_slot, func() -> void: _load(settings.last_slot))
-	_button(_menu_box, "New course", func() -> void: _new("blank"))
+	if at_title:
+		if host.has_career_autosave():
+			_button(_menu_box, "Continue career", _continue_career)
+		_button(_menu_box, "New career", func() -> void:
+			_root.visible = false
+			host.career_ui.open_new_career())
+	elif host.career != null:
+		_button(_menu_box, "Career map", func() -> void:
+			close()
+			host.career_ui.open_map())
+	_button(_menu_box, "New course (free play)" if at_title else "New course", func() -> void: _new("blank"))
 	_button(_menu_box, "Play the 9-hole sample", func() -> void: _new("nine"))
 	_button(_menu_box, "Load course...", func() -> void: open_slots("load"))
 	_button(_menu_box, "Settings", open_settings)
@@ -190,6 +200,18 @@ func _new(kind: String) -> void:
 	_root.visible = false
 	host.ui_layer.visible = true
 	host.new_game(kind)
+
+
+func _continue_career() -> void:
+	var err: String = host.continue_career()
+	if err == "":
+		at_title = false
+		_root.visible = false
+	else:
+		_fill_menu()
+		var l := Label.new()
+		l.text = "Could not load the career: %s" % err
+		_menu_box.add_child(l)
 
 
 func _load(slot: int) -> void:

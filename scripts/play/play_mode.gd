@@ -12,6 +12,12 @@ const CharacterSprites = preload("res://scripts/view/character_sprites.gd")
 
 enum { OFF, AIM, POWER, TIMING, BUSY, HOLE_DONE, ROUND_DONE }
 
+## A hole was played out (career mode turns it into experience).
+signal hole_scored(hole: int, strokes: int, par: int, holed: bool)
+## Play ended (round over or Esc). scores: hole index -> strokes, for the holes
+## played so far (career tournaments read it).
+signal stopped(scores: Dictionary)
+
 ## Seconds for the power meter to go from empty to full. GUESS
 const POWER_TIME := 1.0
 ## The putter's power bar moves this many times slower, for finer touch. GUESS
@@ -185,11 +191,12 @@ func choose_pro() -> void:
 
 # --- Round flow --------------------------------------------------------------
 
-func start(pro: Dictionary) -> void:
+## from_first: play every ready hole from hole 1 (a tournament round).
+func start(pro: Dictionary, from_first: bool = false) -> void:
 	var course = host.course
 	holes_to_play.clear()
 	# Start on the hole being looked at and play on to the last.
-	for i in range(course.current, course.hole_count()):
+	for i in range(0 if from_first else course.current, course.hole_count()):
 		if course.hole_ready(i) and course.hole_problem(i) == "":
 			holes_to_play.append(i)
 	if holes_to_play.is_empty():
@@ -290,6 +297,10 @@ func reframe(smooth: bool = true) -> void:
 func quit() -> void:
 	if not active or state == BUSY:
 		return
+	var scores := {}
+	for i in holes_to_play:
+		if i < host.last_scores.size() and host.last_scores[i] != null:
+			scores[i] = host.last_scores[i]
 	active = false
 	state = OFF
 	callout_time = 0.0
@@ -303,6 +314,7 @@ func quit() -> void:
 	queue_redraw()
 	host._refresh_panels()
 	host._focus_hole(host.course.current)
+	stopped.emit(scores)
 
 
 func _change_club(d: int) -> void:
@@ -530,6 +542,7 @@ func _finish_hole(holed: bool) -> void:
 	var word: String = GolferSim.score_name(strokes, par) if holed else "Picked up"
 	host.overlay.think(word, 3.0)
 	host._log("[b]You scored %d (%s)[/b]" % [strokes, word])
+	hole_scored.emit(course.current, strokes, par, holed)
 	hole_lines.append("[b]%d strokes: %s[/b]" % [strokes, word])
 	_show_lines()
 	var diff := strokes - par

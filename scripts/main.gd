@@ -21,6 +21,9 @@ const Audio = preload("res://scripts/audio.gd")
 const Settings = preload("res://scripts/settings.gd")
 const Menus = preload("res://scripts/ui/menus.gd")
 const Tutorial = preload("res://scripts/ui/tutorial.gd")
+const Career = preload("res://scripts/career/career.gd")
+const CareerUI = preload("res://scripts/career/career_ui.gd")
+const CAREER_AUTOSAVE := "user://career_autosave.json"
 ## Toolbar icons, in tool order (terrains, then tee and cup).
 const TOOL_ICONS := [
 	preload("res://assets/ui/icon_rough.png"), preload("res://assets/ui/icon_fairway.png"),
@@ -124,6 +127,12 @@ var menus: CanvasLayer
 var tutorial: PanelContainer
 ## Save slot this course was loaded from or last saved to (0 = none yet).
 var current_slot := 0
+## Career mode state (career.gd), or null in free play.
+var career = null
+var career_ui: CanvasLayer
+## Side-panel controls that only make sense in free play (samples, clear, sandbox).
+var freeplay_controls: Array = []
+var sandbox_box: CheckBox
 
 
 func _ready() -> void:
@@ -170,6 +179,12 @@ func _ready() -> void:
 	menus.host = self
 	menus.settings = settings
 	add_child(menus)
+	career_ui = CareerUI.new()
+	career_ui.host = self
+	add_child(career_ui)
+	career_ui.build_panel(ui_layer)
+	play.hole_scored.connect(_on_pro_hole)
+	play.stopped.connect(func(scores: Dictionary) -> void: career_ui.on_play_stopped(scores))
 	# The 9-hole sample sits behind the title screen.
 	suppress_goals = true
 	course.build_sample_nine()
@@ -184,8 +199,10 @@ func _ready() -> void:
 func new_game(kind: String) -> void:
 	if play.active:
 		play.quit()
+	career = null
 	club = Club.new()
 	_sync_club_ui()
+	_set_career_ui()
 	suppress_goals = true
 	if kind == "nine":
 		course.build_sample_nine()
@@ -352,6 +369,8 @@ func _build_ui() -> void:
 		sample_menu.popup())
 	course_row.add_child(sample_button)
 	_add_button(course_row, "Clear", _on_clear)
+	freeplay_controls.append(sample_button)
+	freeplay_controls.append(course_row.get_child(course_row.get_child_count() - 1))
 	_add_button(course_row, "Save", func() -> void: menus.open_slots("save"))
 	_add_button(course_row, "Load", func() -> void:
 		if not busy:
@@ -448,13 +467,14 @@ func _build_ui() -> void:
 			_update_money())
 		staff_row.add_child(box)
 		staff_boxes[id] = box
-	var sandbox_box := CheckBox.new()
+	sandbox_box = CheckBox.new()
 	sandbox_box.text = "Sandbox (free building)"
 	sandbox_box.focus_mode = Control.FOCUS_NONE
 	sandbox_box.toggled.connect(func(on: bool) -> void:
 		sandbox = on
 		_update_money())
 	side.add_child(sandbox_box)
+	freeplay_controls.append(sandbox_box)
 
 	skill_label = Label.new()
 	side.add_child(skill_label)
@@ -683,6 +703,9 @@ func _on_add_hole() -> void:
 	if course.hole_count() >= CourseData.MAX_HOLES:
 		_log("[color=orange]A course can have at most %d holes.[/color]" % CourseData.MAX_HOLES)
 		return
+	if career != null and career.in_site() and course.hole_count() >= int(career.site().holes):
+		_log("[color=orange]%s has room for %d holes.[/color]" % [career.site().name, int(career.site().holes)])
+		return
 	_push_undo()
 	course.add_hole()
 	_select_tool(TOOL_TEE)
@@ -726,6 +749,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if menus.is_open():
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 			menus.back()
+		return
+	if career_ui.is_open():
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			if career != null and career.in_site():
+				career_ui.close()
+			else:
+				career_ui.close()
+				menus.open_title()
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and not play.active:
 		if not busy:
@@ -1159,6 +1190,8 @@ func load_slot(n: int) -> String:
 		_log("Loaded slot %d (%d holes)." % [n, course.hole_count()])
 		view.queue_redraw()
 		_focus_hole(0)
+		if career != null and not career.in_site():
+			career_ui.open_map()
 	return err
 
 
@@ -1182,7 +1215,11 @@ func _save_game(path: String) -> String:
 		"holes": course.hole_count(),
 		"saved": Time.get_datetime_string_from_system(false, true),
 	}
-	f.store_string(JSON.stringify({"meta": meta, "course": course.to_dict(), "club": club.to_dict()}, "\t"))
+	var data := {"meta": meta, "course": course.to_dict(), "club": club.to_dict()}
+	if career != null:
+		meta.name = "Career: %s" % (career.site().name if career.in_site() else "map")
+		data.career = career.to_dict()
+	f.store_string(JSON.stringify(data, "\t"))
 	return ""
 
 
@@ -1201,12 +1238,23 @@ func _load_game(path: String) -> String:
 	if err == "" and parsed.has("club"):
 		err = club.from_dict(parsed.club)
 		_sync_club_ui()
+	career = null
+	if err == "" and parsed.get("career") is Dictionary:
+		career = Career.new()
+		err = career.from_dict(parsed.career)
+		if err != "":
+			career = null
+		else:
+			career.refresh(club)
+	_set_career_ui()
 	_update_money()
 	return err
 
 
 func _on_open_day() -> void:
 	if busy:
+		return
+	if not _career_day_ok():
 		return
 	overlay.clear()
 	var report: Dictionary = club.simulate_day(course, rng, true)
@@ -1216,6 +1264,7 @@ func _on_open_day() -> void:
 		_update_money()
 		_log("[color=orange]Day %d: closed. %s[/color]" % [report.day, report.reason])
 		day_report.show_report(report)
+		after_career_day(report)
 		return
 	# Watch the golfers play, then show the report.
 	busy = true
@@ -1233,13 +1282,26 @@ func _on_run_week() -> void:
 		return
 	overlay.clear()
 	busy = true
+	if not _career_day_ok():
+		busy = false
+		return
 	var reports: Array = []
 	for d in 7:
+		if d > 0 and career != null and career.in_site() and (career.due_event(club) != "" \
+				or career.celebrity_today(club) or career.run.status != "playing"):
+			break # stop for the big moment (or the end of the site)
 		money_label.text = "Running the week: day %d of 7..." % (d + 1)
 		# Let the screen update between days (an 18-hole day takes a few seconds).
 		await get_tree().process_frame
 		await get_tree().process_frame
 		reports.append(club.simulate_day(course, rng))
+		if career != null and career.in_site():
+			var notes: Array = career.end_of_day(club, course, reports[-1])
+			for n in notes:
+				if n.kind != "won" and n.kind != "failed":
+					career_ui.handle_notes([n])
+			if career.run.status != "playing":
+				_pending_end = notes
 	busy = false
 	undo_stack.clear()
 	for r in reports:
@@ -1253,10 +1315,20 @@ func _on_run_week() -> void:
 	_log("\n[b]Week to day %d[/b]: profit %s, reputation %.1f stars." % [
 		reports[-1].day, DayReport.money_text(profit), club.reputation])
 	day_report.show_week(reports, course)
+	if career != null:
+		if not _pending_end.is_empty():
+			career_ui.handle_notes(_pending_end)
+			_pending_end = []
+		career_changed()
 
 
 ## Pays for any goals just reached, logs them, and returns them.
 func _check_goals(last_report: Dictionary) -> Array:
+	if career != null:
+		# Career sites have their own goals (career.gd); checked as you build too.
+		if career.in_site():
+			career_ui.handle_notes(career.check_goals(club, course))
+		return []
 	if sandbox:
 		# Free building doesn't earn course goals: mark them as met without paying.
 		Goals.mark_met_without_reward(club, course)
@@ -1270,6 +1342,13 @@ func _check_goals(last_report: Dictionary) -> Array:
 
 
 func _show_goals() -> void:
+	if career != null:
+		if career.in_site():
+			career_ui._select(int(career.run.index))
+			career_ui.show_message("Goals: " + career.site().name, career_ui._detail.text)
+		else:
+			career_ui.open_map()
+		return
 	if goals_dialog == null:
 		goals_dialog = AcceptDialog.new()
 		goals_dialog.title = "Goals"
@@ -1309,6 +1388,7 @@ func _on_day_replay_done() -> void:
 	_refresh_panels()
 	view.queue_redraw() # condition changed: show wear
 	report.goals = _check_goals(report)
+	after_career_day(report)
 	if report.profit > 0:
 		sfx.play("cash_register")
 	_log("Day %d over: profit %s$%d, reputation %.1f stars." % [
@@ -1333,6 +1413,10 @@ func _on_play_yourself() -> void:
 			any = true
 	if not any:
 		_log("[color=orange]Finish a hole (tee and cup) before playing it.[/color]")
+		return
+	if career != null:
+		play.start(career.pro_stats())
+		tutorial.check("played")
 		return
 	play.choose_pro()
 	tutorial.check("played")
@@ -1562,3 +1646,148 @@ func _on_sim_many() -> void:
 		_log("  [i]Heard most: %s[/i]" % ", ".join(quotes))
 	course.current = keep
 	_refresh_panels()
+
+
+# --- Career mode ---------------------------------------------------------------
+
+## Week runs collect the site's end (won or failed) to show after the week report.
+var _pending_end: Array = []
+
+
+## Before a public day in career mode: hosts today's tournament instead (returns
+## false), and announces a celebrity visit.
+func _career_day_ok() -> bool:
+	if career == null or not career.in_site():
+		return true
+	if career.run.status != "playing":
+		return true
+	if career.due_event(club) == "tournament":
+		career_ui.tournament_prompt()
+		return false
+	if career.celebrity_today(club):
+		var ev: Dictionary = career.site().event
+		_log("[color=violet][b]%s[/b], %s, is playing today![/color]" % [ev.who, ev.blurb])
+	return true
+
+
+## The title screen's New career: make the career and show the site map.
+func begin_career(pro_id: String, pro_name: String) -> void:
+	career = Career.new()
+	career.new_career(pro_id, pro_name)
+	current_slot = 0
+	career_ui.open_map()
+	_autosave_career()
+
+
+func has_career_autosave() -> bool:
+	return FileAccess.file_exists(CAREER_AUTOSAVE)
+
+
+## The title screen's Continue career.
+func continue_career() -> String:
+	if play.active:
+		play.quit()
+	suppress_goals = true
+	var err := _load_game(CAREER_AUTOSAVE)
+	suppress_goals = false
+	if err == "" and career == null:
+		err = "the autosave has no career"
+	if err != "":
+		return err
+	undo_stack.clear()
+	overlay.clear()
+	current_slot = 0
+	if career.in_site():
+		_enter_site_view()
+		_log("Welcome back to [b]%s[/b]." % career.site().name)
+	else:
+		career_ui.open_map()
+	return ""
+
+
+## Starts (or restarts, or resumes) career site i.
+func start_career_site(i: int) -> void:
+	if play.active:
+		play.quit()
+	if career.in_site() and int(career.run.index) == i and career.run.status == "playing":
+		_enter_site_view() # resume
+		return
+	suppress_goals = true
+	club = Club.new()
+	career.start_site(i, course, club)
+	suppress_goals = false
+	_sync_club_ui()
+	undo_stack.clear()
+	overlay.clear()
+	log_label.clear()
+	var s: Dictionary = career.site()
+	_log("[b]%s[/b]: %s" % [s.name, s.blurb])
+	_log("You have [b]%d days[/b]. Goals are on the left; the course has room for %d holes." % [int(s.days), int(s.holes)])
+	_log("Press [b]P[/b] to play holes yourself: your pro earns experience on every one.")
+	_enter_site_view()
+	_autosave_career()
+
+
+func _enter_site_view() -> void:
+	career_ui.close()
+	menus.at_title = false
+	menus.close()
+	ui_layer.visible = true
+	_set_career_ui()
+	_update_money()
+	_refresh_panels()
+	view.queue_redraw()
+	_focus_hole(course.current, false)
+
+
+## Shows or hides the free-play controls and the career panel.
+func _set_career_ui() -> void:
+	var in_career: bool = career != null
+	for c in freeplay_controls:
+		c.visible = not in_career
+	if in_career and sandbox:
+		sandbox = false
+		sandbox_box.set_pressed_no_signal(false)
+	if career_ui != null:
+		career_ui.refresh_panel()
+
+
+## The career changed (pro, goals, a site ended): refresh the panel and autosave.
+func career_changed() -> void:
+	career_ui.refresh_panel()
+	_update_money()
+	_autosave_career()
+
+
+func _autosave_career() -> void:
+	if career == null:
+		return
+	var err := _save_game(CAREER_AUTOSAVE)
+	if err != "":
+		_log("[color=orange]Career autosave failed: %s[/color]" % err)
+
+
+## After any career day (public, closed or a tournament): events, goals, deadline.
+func after_career_day(report: Dictionary) -> void:
+	if career == null or not career.in_site():
+		return
+	var notes: Array = career.end_of_day(club, course, report)
+	_update_money()
+	career_ui.handle_notes(notes)
+	_autosave_career()
+
+
+## A hole you played yourself: experience for your career pro.
+func _on_pro_hole(_hole: int, strokes: int, par: int, holed: bool) -> void:
+	if career == null:
+		return
+	var xp: int = Career.hole_xp(strokes, par, holed)
+	if xp <= 0:
+		return
+	var levels: int = career.add_xp(xp)
+	_log("[color=lightblue]+%d XP for %s.[/color]" % [xp, career.pro.name])
+	if levels > 0:
+		sfx.play("crowd_cheer")
+		_log("[color=gold][b]%s reached level %d! Spend the skill point on the Pro screen.[/b][/color]" % [
+			career.pro.name, int(career.pro.level)])
+	career_changed()
