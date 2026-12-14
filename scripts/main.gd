@@ -193,7 +193,19 @@ func _build_ui() -> void:
 
 	var course_row := HBoxContainer.new()
 	side.add_child(course_row)
-	_add_button(course_row, "Sample", _on_sample)
+	var sample_button := Button.new()
+	sample_button.text = "Sample"
+	sample_button.focus_mode = Control.FOCUS_NONE
+	sample_button.tooltip_text = "Load a ready-made course"
+	var sample_menu := PopupMenu.new()
+	sample_menu.add_item("3-hole starter course", 0)
+	sample_menu.add_item("9-hole showcase course", 1)
+	sample_menu.id_pressed.connect(_on_sample)
+	sample_button.add_child(sample_menu)
+	sample_button.pressed.connect(func() -> void:
+		sample_menu.position = Vector2i(sample_button.get_screen_position() + Vector2(0, sample_button.size.y))
+		sample_menu.popup())
+	course_row.add_child(sample_button)
 	_add_button(course_row, "Clear", _on_clear)
 	_add_button(course_row, "Save", _on_save)
 	_add_button(course_row, "Load", _on_load)
@@ -681,11 +693,14 @@ func _apply_at_mouse() -> void:
 
 # --- Actions -----------------------------------------------------------------
 
-func _on_sample() -> void:
+func _on_sample(which: int = 0) -> void:
 	if busy:
 		return
 	_push_undo()
-	course.build_sample_course()
+	if which == 1:
+		course.build_sample_nine()
+	else:
+		course.build_sample_course()
 	overlay.clear()
 	_focus_hole(0)
 

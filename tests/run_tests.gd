@@ -40,6 +40,7 @@ func _initialize() -> void:
 	_run("thoughts hole_thought gives a line", _test_hole_thought)
 	_run("thoughts summarize counts water/sand", _test_summarize)
 	_run("hole_traits spots island greens, doglegs, trees and open holes", _test_hole_traits)
+	_run("9-hole showcase course is complete and varied", _test_sample_nine)
 	print("== %d passed, %d failed ==" % [_passed, _failed])
 	if _failed > 0:
 		print("Failed: " + ", ".join(PackedStringArray(_failed_names)))
@@ -660,5 +661,33 @@ func _test_hole_traits() -> bool:
 	var pro: float = HoleTraits.points_for(["island_green"], GT.get_type("touring_pro").taste)
 	var duffer: float = HoleTraits.points_for(["island_green"], GT.get_type("weekend_duffer").taste)
 	_expect(pro > 0.0 and duffer < 0.0, "island green: pro %.1f, duffer %.1f" % [pro, duffer])
+	return true
+
+
+func _test_sample_nine() -> bool:
+	var c = CourseData.new()
+	c.build_sample_nine()
+	_expect_eq(c.hole_count(), 9, "nine holes")
+	var pars := {}
+	var all_traits := {}
+	for i in 9:
+		_expect_eq(c.hole_problem(i), "", "hole %d is playable" % (i + 1))
+		pars[c.par_of(i)] = true
+		for t in HoleTraits.traits_of(c, i):
+			all_traits[t] = true
+	_expect(pars.has(3) and pars.has(4) and pars.has(5), "pars 3, 4 and 5")
+	for t in ["island_green", "dogleg", "tree_lined", "wide_open", "risk_reward", "guarded_green", "water_carry"]:
+		_expect(all_traits.has(t), "has a %s hole" % t)
+	_expect_eq(c.buildings.size(), 4, "four buildings placed")
+	var counts: Dictionary = c.building_counts()
+	_expect(counts.get("restroom_hut", 0) > 0 and counts.get("snack_stand", 0) > 0, "restrooms and food for 9 holes")
+	var sim = GolferSim.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9
+	sim.skill = 0.5
+	for i in 9:
+		c.current = i
+		var r: Dictionary = sim.play(c, rng)
+		_expect(r.strokes >= 1 and r.strokes <= 12, "hole %d plays in a sane number of strokes" % (i + 1))
 	return true
 

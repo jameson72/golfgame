@@ -82,6 +82,10 @@ func show_report(r: Dictionary) -> void:
 			s += "\n"
 		s += "\n"
 
+	var tip := tip_for(r)
+	if tip != "":
+		s += "[color=khaki]Tip: %s[/color]\n\n" % tip
+
 	if not r.feed.is_empty():
 		s += "[b]What golfers said[/b]\n"
 		for f in r.feed:
@@ -191,4 +195,22 @@ static func signature_hole(stats: Array) -> int:
 		if h != best and h.rating > best.rating - 0.25:
 			return -1
 	return best.hole
+
+
+## One piece of advice from the day's numbers, or "". GUESS thresholds.
+static func tip_for(r: Dictionary) -> String:
+	if r.closed:
+		return ""
+	var worst := 100.0
+	for h in r.hole_stats:
+		worst = minf(worst, h.get("condition", 100.0))
+	if worst < 60.0:
+		return "the course is getting worn. Hire another greenskeeper."
+	if r.get("avg_wait_per_hole", 0.0) >= 3.3:
+		return "golfers are queuing on tees. A marshal or a cart barn would speed things up."
+	if r.turned_away > r.visitors:
+		return "more golfers left at the price than played. Try a lower fee."
+	if r.avg_satisfaction >= 75.0 and r.turned_away == 0 and r.visitors > 0:
+		return "everyone is happy and nobody balked at the price. You could charge more."
+	return ""
 

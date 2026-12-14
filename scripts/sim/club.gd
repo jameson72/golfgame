@@ -90,7 +90,7 @@ const FEED_SIZE := 8
 ## Staff. Wages are dollars per day per person. GUESS
 const STAFF := {
 	"greenskeeper": {"label": "Greenskeepers", "wage": 30,
-		"blurb": "Restore worn holes. Each one brings back about 40 condition points a day."},
+		"blurb": "Restore worn holes. Each one brings back about 50 condition points a day, worst hole first."},
 	"marshal": {"label": "Marshals", "wage": 25,
 		"blurb": "Keep golfers moving, so there is less waiting on tees."},
 }
@@ -98,10 +98,10 @@ const MAX_STAFF := 20
 ## Course condition (0-100 per hole). Every round played wears a hole down; the
 ## weather takes a little each day; grass grows back a little on its own; each
 ## greenskeeper restores KEEPER_POINTS a day, worst hole first. GUESS
-const WEAR_PER_ROUND := 1.0
+const WEAR_PER_ROUND := 0.5
 const WEAR_PER_DAY := 2.0
 const REGROW_PER_DAY := 3.0
-const KEEPER_POINTS := 40.0
+const KEEPER_POINTS := 50.0
 ## Below CONDITION_OK a hole costs happiness, up to PTS_CONDITION at 0. At or above
 ## CONDITION_GREAT golfers notice how nice it is. GUESS
 const CONDITION_OK := 75.0

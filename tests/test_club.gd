@@ -371,8 +371,8 @@ func _test_staff() -> bool:
 	var c = _sample()
 	var none = Club.new()
 	none.set_staff("greenskeeper", 0)
-	none.update_condition(c, {0: 30, 1: 30, 2: 30})
-	_expect(c.holes[0].condition < 75.0, "30 rounds wear a hole (%.1f)" % c.holes[0].condition)
+	none.update_condition(c, {0: 60, 1: 60, 2: 60})
+	_expect(c.holes[0].condition < 75.0, "60 rounds wear a hole (%.1f)" % c.holes[0].condition)
 	var worn: float = c.holes[0].condition
 	var keepers = Club.new()
 	keepers.set_staff("greenskeeper", 3)

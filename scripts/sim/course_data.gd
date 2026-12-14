@@ -387,3 +387,82 @@ func build_sample_course() -> void:
 	]
 	current = 0
 	changed.emit()
+
+
+## A 9-hole showcase course: an island green, a dogleg, a reachable par 5, a
+## bunkered green, a pond to carry, tree-lined and wide-open holes, and the
+## buildings a 9-hole course needs.
+func build_sample_nine() -> void:
+	tiles.fill(T.ROUGH)
+
+	# 1. Par 4 between two lines of trees.
+	_paint_capsule(Vector2(4, 38.5), Vector2(32, 38.5), 0.8, T.TREES)
+	_paint_capsule(Vector2(4, 43.5), Vector2(32, 43.5), 0.9, T.TREES)
+	_paint_capsule(Vector2(6, 41.5), Vector2(31, 41.5), 1.8, T.FAIRWAY)
+	_paint_disc(Vector2(34.5, 41.5), 2.2, T.GREEN)
+	_paint_disc(Vector2(37.5, 41.5), 1.1, T.SAND)
+
+	# 2. Par 3 to an island green.
+	_paint_disc(Vector2(50.5, 32.5), 4.2, T.WATER)
+	_paint_disc(Vector2(50.5, 32.5), 2.2, T.GREEN)
+
+	# 3. Par 4 dogleg left around a stand of trees.
+	_paint_path([Vector2(60.5, 40), Vector2(60.5, 26), Vector2(54, 21), Vector2(49, 20.5)], 2.0, T.FAIRWAY)
+	_paint_disc(Vector2(57, 31), 1.8, T.TREES)
+	_paint_disc(Vector2(46.5, 20.5), 2.2, T.GREEN)
+	_paint_disc(Vector2(44, 18), 1.1, T.SAND)
+	_paint_disc(Vector2(48.5, 22.6), 1.0, T.SAND)
+
+	# 4. Par 5 along the top, reachable in two if you dare the pond by the green.
+	_paint_capsule(Vector2(14, 0.5), Vector2(50, 0.5), 0.9, T.TREES)
+	_paint_capsule(Vector2(20, 12), Vector2(38, 13), 1.2, T.TREES)
+	_paint_path([Vector2(54, 6.5), Vector2(40, 9), Vector2(24, 7), Vector2(11, 4.5)], 2.2, T.FAIRWAY)
+	_paint_disc(Vector2(6.5, 4.5), 2.4, T.GREEN)
+	_paint_disc(Vector2(10, 7.5), 1.6, T.WATER)
+	_paint_disc(Vector2(3.5, 2.5), 1.1, T.SAND)
+
+	# 5. Par 3 to a green ringed with sand.
+	_paint_disc(Vector2(8.5, 24.5), 2.2, T.GREEN)
+	_paint_disc(Vector2(5.2, 24.8), 1.0, T.SAND)
+	_paint_disc(Vector2(11.8, 24.2), 1.0, T.SAND)
+	_paint_disc(Vector2(8.5, 27.8), 1.0, T.SAND)
+
+	# 6. Par 4 over the corner of a pond.
+	_paint_path([Vector2(19, 29), Vector2(24, 27), Vector2(33, 27.5), Vector2(38.5, 30.5)], 1.8, T.FAIRWAY)
+	_paint_disc(Vector2(28, 31.5), 2.0, T.WATER)
+	_paint_disc(Vector2(41.5, 31.5), 2.2, T.GREEN)
+
+	# 7. Short, open par 3.
+	_paint_disc(Vector2(34.5, 24.5), 2.0, T.GREEN)
+
+	# 8. Par 4 heading home.
+	_paint_capsule(Vector2(35, 19), Vector2(16, 17.5), 1.8, T.FAIRWAY)
+	_paint_disc(Vector2(12.5, 17.5), 2.2, T.GREEN)
+	_paint_disc(Vector2(15.5, 14.8), 1.0, T.SAND)
+
+	# 9. Par 3 finishing by the clubhouse.
+	_paint_disc(Vector2(10.5, 35.5), 2.2, T.GREEN)
+	_paint_disc(Vector2(13.4, 33.6), 1.0, T.SAND)
+
+	# Cart paths.
+	_paint_path([Vector2(5.5, 33.5), Vector2(3.5, 40)], 0.9, T.PATH)
+	_paint_path([Vector2(37, 39.5), Vector2(40, 40.5)], 0.9, T.PATH)
+	_paint_path([Vector2(54, 37.5), Vector2(59, 41)], 0.9, T.PATH)
+	_paint_path([Vector2(48, 17.5), Vector2(55, 8.5)], 0.9, T.PATH)
+	_paint_path([Vector2(43, 29), Vector2(44.5, 25.5)], 0.9, T.PATH)
+
+	buildings = [
+		{"type": "clubhouse", "cell": Vector2i(4, 30), "facing": 1, "paid": 0},
+		{"type": "restroom_hut", "cell": Vector2i(15, 11), "facing": 1, "paid": 0},
+		{"type": "snack_stand", "cell": Vector2i(44, 36), "facing": 2, "paid": 0},
+		{"type": "cart_barn", "cell": Vector2i(0, 33), "facing": 1, "paid": 0},
+	]
+	_reindex_buildings()
+
+	holes = []
+	for a in [[3, 41, 34, 41], [40, 40, 50, 32], [60, 42, 46, 20], [56, 6, 6, 4], [4, 10, 8, 24],
+			[16, 29, 41, 31], [44, 24, 34, 24], [38, 19, 12, 17], [13, 21, 10, 35]]:
+		holes.append({"tee": Vector2i(a[0], a[1]), "cup": Vector2i(a[2], a[3]), "condition": 100.0})
+	current = 0
+	changed.emit()
+

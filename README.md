@@ -44,6 +44,9 @@ and upkeep, makes golfers a bit happier, and most earn money per golfer. Restroo
 every 6 holes; a 6+ hole course with no restrooms, or a 9+ hole course with nowhere to eat, gets complaints.
 Balls stop against buildings the way they do against trees.
 
+**Sample** offers a 3-hole starter course and a 9-hole showcase course (island green, dogleg, reachable par 5 and
+more). The day report ends with a tip when something needs attention.
+
 Pace of play (`scripts/sim/day_timeline.gd`): golfers tee off a few seconds apart, and a golfer who reaches a tee
 before the group ahead has moved on waits beside it. Waiting costs happiness (more for impatient golfers), so a
 busy, popular course gets slower and grumpier. The day report rates the pace. The same timeline drives the replay.
