@@ -130,6 +130,13 @@ func _ready() -> void:
 		host.view.rotated.connect(queue_redraw)
 
 
+## Puts the swing panel where the side panel sits (right edge, under the toolbar).
+func layout(vp: Vector2) -> void:
+	hud.position = Vector2(vp.x - host.SIDE_W, 44)
+	hud.custom_minimum_size.y = vp.y - 50.0
+	hud.size.y = vp.y - 50.0
+
+
 func _button(parent: Control, text: String, cb: Callable) -> void:
 	var b := Button.new()
 	b.text = text

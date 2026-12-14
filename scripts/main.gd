@@ -40,8 +40,9 @@ const TOOL_LEVEL := 12
 const PAN_SPEED := 700.0
 const SAVE_PATH := "user://course.json"
 const SIM_COUNT := 50
-## Screen area the side panel, toolbar and scorecard leave free for the course.
-const VIEW_FREE := Rect2(0, 40, 1125, 605)
+## Width of the side panel on the right, and the room the scorecard needs at the bottom.
+const SIDE_W := 270.0
+const SCORECARD_H := 148.0
 
 var course = CourseData.new()
 var club = Club.new()
@@ -89,6 +90,15 @@ var staff_boxes := {} # STAFF id -> SpinBox
 var dues_box: SpinBox
 ## Height the Level tool drags the ground to (-1 until the drag starts).
 var level_height := -1
+## Brush strokes: the last cell painted, so a fast drag fills the gap between
+## mouse positions, and the grid corners already raised or lowered this stroke
+## (each moves one step per stroke, however often the brush passes).
+var last_stroke_cell := Vector2i(-9999, -9999)
+var stroke_vertices := {}
+## Shift+drag with a ground tool fills a rectangle: where it started, or (-1, -1).
+var rect_start := Vector2i(-1, -1)
+var brush_opt: OptionButton
+const MAX_BRUSH := 6
 ## True while a sample course or save is being loaded, so goals aren't paid for it.
 var suppress_goals := false
 var goals_dialog: AcceptDialog
@@ -99,6 +109,7 @@ var play: Node2D
 var sfx: Node
 ## The building and club side panel (hidden while playing yourself).
 var side_panel: PanelContainer
+var top_bar: PanelContainer
 
 
 func _ready() -> void:
@@ -150,6 +161,7 @@ func _build_ui() -> void:
 	add_child(layer)
 
 	var top := PanelContainer.new()
+	top_bar = top
 	top.custom_minimum_size = Vector2(1400, 0)
 	layer.add_child(top)
 	var bar := HBoxContainer.new()
@@ -185,9 +197,10 @@ func _build_ui() -> void:
 		_select_tool(TOOL_BUILD))
 	bar.add_child(build_opt)
 	bar.add_child(VSeparator.new())
-	var brush_opt := OptionButton.new()
+	brush_opt = OptionButton.new()
 	brush_opt.focus_mode = Control.FOCUS_NONE
-	for s in [1, 2, 3]:
+	brush_opt.tooltip_text = "Brush size (- and = keys). Shift+drag fills a rectangle."
+	for s in range(1, MAX_BRUSH + 1):
 		brush_opt.add_item("Brush %d" % s)
 	brush_opt.item_selected.connect(func(idx: int) -> void: brush = idx + 1)
 	bar.add_child(brush_opt)
@@ -366,7 +379,7 @@ func _build_ui() -> void:
 	side.add_child(log_label)
 
 	var help := Label.new()
-	help.text = "Keys 1-9, 0: tools   R: turn building\nLeft drag: paint / place   Right drag: erase\nMiddle drag or WASD: pan   Wheel: zoom\nQ / E: rotate   Ctrl+Z: undo   Space: play hole\n] / [: raise / lower ground   \\: level ground\nP: play it yourself   M: music on/off"
+	help.text = "Keys 1-9, 0: tools   R: turn building\nLeft drag: paint / place   Right drag: erase\nShift+drag: fill a rectangle   - / =: brush size\nMiddle drag or WASD: pan   Wheel: zoom\nQ / E: rotate   Ctrl+Z: undo   Space: play hole\n] / [: raise / lower ground   \\: level ground\nP: play it yourself   M: music on/off"
 	help.add_theme_font_size_override("font_size", 11)
 	help.modulate = Color(1, 1, 1, 0.7)
 	side.add_child(help)
@@ -377,6 +390,27 @@ func _build_ui() -> void:
 	scorecard = Scorecard.new()
 	scorecard.position = Vector2(4, 652)
 	layer.add_child(scorecard)
+	get_viewport().size_changed.connect(_layout)
+	_layout.call_deferred()
+
+
+## Screen area the side panel, toolbar and scorecard leave free for the course.
+func view_free() -> Rect2:
+	var vp := get_viewport_rect().size
+	return Rect2(0, 40, maxf(200.0, vp.x - SIDE_W - 5.0), maxf(200.0, vp.y - 40.0 - SCORECARD_H - 7.0))
+
+
+## Keeps the panels at the window's edges when it is resized or maximized.
+func _layout() -> void:
+	var vp := get_viewport_rect().size
+	top_bar.custom_minimum_size.x = vp.x
+	top_bar.size.x = vp.x
+	side_panel.position = Vector2(vp.x - SIDE_W, 44)
+	side_panel.custom_minimum_size.y = vp.y - 50.0
+	side_panel.size.y = vp.y - 50.0
+	scorecard.position = Vector2(4, vp.y - SCORECARD_H)
+	if play != null:
+		play.layout(vp)
 
 
 func _swatch(c: Color) -> Texture2D:
@@ -505,14 +539,14 @@ func frame_tiles(a_tile: Vector2, b_tile: Vector2, smooth: bool = true, max_zoom
 	var b: Vector2 = view.tile_to_screen(b_tile)
 	# Fit both, with a margin, into the part of the screen the panels leave free.
 	var extent := (a - b).abs() + Vector2(160, 140)
-	var zoom := clampf(minf(VIEW_FREE.size.x / extent.x, VIEW_FREE.size.y / extent.y), 0.7, max_zoom)
+	var zoom := clampf(minf(view_free().size.x / extent.x, view_free().size.y / extent.y), 0.7, max_zoom)
 	await _move_camera((a + b) * 0.5, zoom, smooth)
 
 
 ## Camera position that puts world point p in the middle of the free screen area.
 func camera_target_for(p: Vector2, zoom: float) -> Vector2:
 	var screen_mid := get_viewport_rect().size * 0.5
-	return p - (VIEW_FREE.get_center() - screen_mid) / zoom
+	return p - (view_free().get_center() - screen_mid) / zoom
 
 
 func _move_camera(target: Vector2, zoom: float, smooth: bool) -> void:
@@ -603,6 +637,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			_select_tool(TOOL_LOWER)
 		elif k == KEY_BACKSLASH:
 			_select_tool(TOOL_LEVEL)
+		elif k == KEY_MINUS or k == KEY_EQUAL or k == KEY_KP_SUBTRACT or k == KEY_KP_ADD:
+			var up_size := k == KEY_EQUAL or k == KEY_KP_ADD
+			brush = clampi(brush + (1 if up_size else -1), 1, MAX_BRUSH)
+			brush_opt.select(brush - 1)
+			_update_hover()
 		elif k == KEY_R:
 			build_facing = (build_facing + 1) % 4
 			_update_hover()
@@ -631,18 +670,24 @@ func _unhandled_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_MIDDLE:
 				panning = mb.pressed
 			MOUSE_BUTTON_LEFT:
+				if _rect_button(mb, false):
+					return
 				painting = mb.pressed
 				erasing = false
 				level_height = -1
+				_start_stroke()
 				if mb.pressed:
 					_push_undo()
 					_apply_at_mouse()
 					if current_tool != TOOL_BUILD and not busy:
 						sfx.play("build_place", -4.0)
 			MOUSE_BUTTON_RIGHT:
+				if _rect_button(mb, true):
+					return
 				painting = mb.pressed
 				erasing = true
 				level_height = -1
+				_start_stroke()
 				if mb.pressed:
 					_push_undo()
 					_apply_at_mouse()
@@ -680,9 +725,50 @@ func _play_mode_input(event: InputEvent) -> void:
 		camera.position -= (event as InputEventMouseMotion).relative / camera.zoom.x
 
 
+func _start_stroke() -> void:
+	last_stroke_cell = Vector2i(-9999, -9999)
+	stroke_vertices.clear()
+
+
+## Shift+drag with a terrain tool: press marks one corner, release fills the
+## rectangle (right button fills with rough). Returns true when it took the click.
+func _rect_button(mb: InputEventMouseButton, erase: bool) -> bool:
+	var cell: Vector2i = view.screen_to_cell(view.get_local_mouse_position())
+	if mb.pressed:
+		if not mb.shift_pressed or busy or current_tool >= TOOL_TEE or not course.in_bounds(cell):
+			return false
+		rect_start = cell
+		painting = false
+		_update_hover()
+		return true
+	if rect_start == Vector2i(-1, -1):
+		return false
+	var cells := _rect_cells(rect_start, cell)
+	rect_start = Vector2i(-1, -1)
+	_push_undo()
+	_paint_cells_paid(cells, T.ROUGH if erase else current_tool)
+	sfx.play("build_place", -4.0)
+	overlay.clear()
+	_update_hover()
+	return true
+
+
+func _rect_cells(a: Vector2i, b: Vector2i) -> Array:
+	var out: Array = []
+	for y in range(mini(a.y, b.y), maxi(a.y, b.y) + 1):
+		for x in range(mini(a.x, b.x), maxi(a.x, b.x) + 1):
+			if course.in_bounds(Vector2i(x, y)):
+				out.append(Vector2i(x, y))
+	return out
+
+
 ## Paint the brush at cell with terrain t, paying for it unless in sandbox mode.
 func _paint_paid(cell: Vector2i, t: int) -> void:
-	var cells: Array = course.cells_in_brush(cell, brush - 1)
+	_paint_cells_paid(course.cells_in_brush(cell, brush - 1), t)
+
+
+## Paint these cells with terrain t, paying for it unless in sandbox mode.
+func _paint_cells_paid(cells: Array, t: int) -> void:
 	if not sandbox:
 		var cost: int = club.paint_cost(course, cells, t)
 		if cost > 0 and not club.try_spend(cost):
@@ -707,8 +793,12 @@ func _shape_ground(cell: Vector2i) -> void:
 		steps = course.level_cells(cells, level_height)
 	else:
 		var up := (current_tool == TOOL_RAISE) != erasing
-		steps = course.raise_cells(cells, 1 if up else -1)
-		painting = false # one step per click
+		var fresh: Array = []
+		for v in CourseData.corners_of(cells):
+			if not stroke_vertices.has(v):
+				stroke_vertices[v] = true
+				fresh.append(v)
+		steps = course.raise_vertices(fresh, 1 if up else -1)
 	if steps == 0:
 		return
 	var touched_building := false
@@ -797,6 +887,10 @@ func _update_hover() -> void:
 	if not objects.ghost.is_empty():
 		objects.ghost = {}
 		objects.queue_redraw()
+	if rect_start != Vector2i(-1, -1):
+		var rc: Color = T.COLORS[current_tool] if current_tool < TOOL_TEE else Color.WHITE
+		overlay.set_hover(_rect_cells(rect_start, cell), rc.lightened(0.4))
+		return
 	var cells: Array = []
 	var r := 0 if current_tool >= TOOL_TEE and current_tool < TOOL_RAISE else brush - 1
 	for dy in range(-r, r + 1):
@@ -815,6 +909,25 @@ func _apply_at_mouse() -> void:
 	var cell: Vector2i = view.screen_to_cell(view.get_local_mouse_position())
 	if not course.in_bounds(cell):
 		return
+	var brushing := current_tool < TOOL_TEE or current_tool >= TOOL_RAISE
+	if brushing and last_stroke_cell.x > -9999 and last_stroke_cell != cell:
+		# A fast drag skips cells between mouse events: fill in the line between.
+		var from := Vector2(last_stroke_cell)
+		var to := Vector2(cell)
+		var n := ceili(from.distance_to(to))
+		for i in range(1, n):
+			var c := Vector2i(from.lerp(to, float(i) / n).round())
+			if c != last_stroke_cell and c != cell:
+				_apply_cell(c)
+				if not painting:
+					return
+	elif brushing and last_stroke_cell == cell and current_tool < TOOL_RAISE:
+		return # same cell again: nothing new to paint
+	last_stroke_cell = cell
+	_apply_cell(cell)
+
+
+func _apply_cell(cell: Vector2i) -> void:
 	if current_tool == TOOL_BUILD:
 		painting = false
 		if erasing:

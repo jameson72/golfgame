@@ -17,12 +17,14 @@ New to Godot or git? Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.m
 | --- | --- |
 | Keys 1 to 9 or the toolbar | Rough, Fairway, Green, Sand, Water, Trees, Path, Tee, Cup |
 | Key 0, or pick from the building list | Build: click to place, right-click to remove (half refund), R turns it |
-| Left drag | Paint terrain, or click to place the tee or cup of the current hole |
+| Left drag | Paint terrain (every tile the brush passes, even on fast drags), or click to place the tee or cup of the current hole |
+| Shift + left drag | Fill a rectangle with the current ground type (Shift + right drag fills it with rough) |
+| - / = or the Brush list | Brush size 1 to 6 |
 | Right drag | Erase back to rough |
 | Middle drag, WASD or arrows | Pan |
 | Mouse wheel | Zoom |
 | Q / E | Rotate the view a quarter turn |
-| ] / [ or the toolbar | Raise / lower ground under the brush (right-click does the opposite) |
+| ] / [ or the toolbar | Raise / lower ground under the brush: click, or drag to raise an area one step per stroke (right-click does the opposite) |
 | \\ or the toolbar | Level ground: drag to flatten to the height where you started |
 | Ctrl+Z | Undo the last edit |
 | Space | Play the current hole |
