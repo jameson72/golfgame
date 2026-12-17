@@ -12,7 +12,7 @@ var _next: Button
 var _base := {}
 
 const STEPS := [
-	"[b]1 of 5: a fairway.[/b] Pick [b]Fairway[/b] (key 2) and drag a long strip where the hole will run. Bigger brushes: - and =.",
+	"[b]1 of 5: a fairway.[/b] Pick [b]Fairway[/b] (key 2) and drag out a long rectangle where the hole will run. Shift+drag paints freehand.",
 	"[b]2 of 5: a green.[/b] Pick [b]Green[/b] (key 3) and paint a green at the far end of the fairway.",
 	"[b]3 of 5: the tee.[/b] Pick [b]Tee[/b] (key 8) and click at the start of the fairway.",
 	"[b]4 of 5: the cup.[/b] Pick [b]Cup[/b] (key 9) and click on your green.",
