@@ -126,8 +126,12 @@ var level_height := -1
 ## (each moves one step per stroke, however often the brush passes).
 var last_stroke_cell := Vector2i(-9999, -9999)
 var stroke_vertices := {}
-## Shift+drag with a ground tool fills a rectangle: where it started, or (-1, -1).
+## Dragging with a ground tool fills a rectangle (Shift+drag paints freehand
+## instead; for paths it is the other way round): where it started, or (-1, -1).
 var rect_start := Vector2i(-1, -1)
+## The rectangle being dragged is with the right button (fills with rough).
+var rect_erase := false
+const NO_RECT := Vector2i(-1, -1)
 var brush_opt: OptionButton
 const MAX_BRUSH := 6
 ## True while a sample course or save is being loaded, so goals aren't paid for it.
@@ -309,7 +313,7 @@ func _build_ui() -> void:
 	brush_opt.focus_mode = Control.FOCUS_NONE
 	brush_opt.fit_to_longest_item = false
 	brush_opt.custom_minimum_size.x = 64
-	brush_opt.tooltip_text = "Brush size (- and = keys). Shift+drag fills a rectangle."
+	brush_opt.tooltip_text = "Brush size (- and = keys) for clicks and Shift+drag freehand painting."
 	for s in range(1, MAX_BRUSH + 1):
 		brush_opt.add_item("%d" % s)
 	brush_opt.item_selected.connect(func(idx: int) -> void:
@@ -845,6 +849,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				career_ui.close()
 				menus.open_title()
 		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and rect_start != NO_RECT:
+		_cancel_rect()
+		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and not play.active:
 		if not busy:
 			menus.open_pause()
@@ -970,27 +977,49 @@ func _start_stroke() -> void:
 	stroke_vertices.clear()
 
 
-## Shift+drag with a terrain tool: press marks one corner, release fills the
-## rectangle (right button fills with rough). Returns true when it took the click.
+## Ground tools fill a rectangle when dragged: press marks one corner, release
+## fills up to the other (right button fills with rough). A click without moving
+## paints the brush. Holding Shift swaps to freehand painting (paths are freehand
+## by default and Shift gives the rectangle). Pressing the other button or Esc
+## mid-drag cancels. Returns true when it took the click.
 func _rect_button(mb: InputEventMouseButton, erase: bool) -> bool:
 	var cell: Vector2i = view.screen_to_cell(view.get_local_mouse_position())
 	if mb.pressed:
-		if not mb.shift_pressed or busy or current_tool >= TOOL_TEE or not course.in_bounds(cell):
+		if rect_start != NO_RECT:
+			_cancel_rect()
+			return true
+		if busy or not _rect_mode(mb.shift_pressed) or not course.in_bounds(cell):
 			return false
 		rect_start = cell
+		rect_erase = erase
 		painting = false
 		_update_hover()
 		return true
-	if rect_start == Vector2i(-1, -1):
-		return false
-	var cells := _rect_cells(rect_start, cell)
-	rect_start = Vector2i(-1, -1)
+	if rect_start == NO_RECT or erase != rect_erase:
+		return rect_start != NO_RECT
+	var start := rect_start
+	rect_start = NO_RECT
+	# Letting go past the edge of the map fills up to the edge.
+	cell = cell.clamp(Vector2i.ZERO, Vector2i(CourseData.W - 1, CourseData.H - 1))
+	var cells: Array = course.cells_in_brush(cell, brush - 1) if cell == start else _rect_cells(start, cell)
 	_push_undo()
 	_paint_cells_paid(cells, T.ROUGH if erase else current_tool)
 	sfx.play("build_place", -4.0)
 	overlay.clear()
 	_update_hover()
 	return true
+
+
+## Whether a press with the current tool starts a rectangle.
+func _rect_mode(shift: bool) -> bool:
+	if current_tool >= TOOL_TEE:
+		return false
+	return (current_tool != T.PATH) != shift
+
+
+func _cancel_rect() -> void:
+	rect_start = NO_RECT
+	_update_hover()
 
 
 func _rect_cells(a: Vector2i, b: Vector2i) -> Array:
@@ -1112,6 +1141,9 @@ func _undo() -> void:
 ## Outline the cells the brush (or tee/cup tool) would change.
 func _update_hover() -> void:
 	var cell: Vector2i = view.screen_to_cell(view.get_local_mouse_position())
+	if rect_start != NO_RECT and not busy:
+		_show_rect_preview(cell.clamp(Vector2i.ZERO, Vector2i(CourseData.W - 1, CourseData.H - 1)))
+		return
 	if busy or not course.in_bounds(cell):
 		overlay.set_hover([], Color.WHITE)
 		if not objects.ghost.is_empty():
@@ -1127,9 +1159,8 @@ func _update_hover() -> void:
 	if not objects.ghost.is_empty():
 		objects.ghost = {}
 		objects.queue_redraw()
-	if rect_start != Vector2i(-1, -1):
-		var rc: Color = T.COLORS[current_tool] if current_tool < TOOL_TEE else Color.WHITE
-		overlay.set_hover(_rect_cells(rect_start, cell), rc.lightened(0.4))
+	if rect_start != NO_RECT:
+		_show_rect_preview(cell)
 		return
 	var cells: Array = []
 	var r := 0 if current_tool >= TOOL_TEE and current_tool < TOOL_RAISE else brush - 1
@@ -1143,6 +1174,23 @@ func _update_hover() -> void:
 	overlay.set_hover(cells, col.lightened(0.4))
 
 
+## Rectangle being dragged from rect_start to cell: filled outline plus its size
+## in yards and what it will cost (red when the club can't afford it).
+func _show_rect_preview(cell: Vector2i) -> void:
+	var t: int = T.ROUGH if rect_erase else current_tool
+	var cells: Array = _rect_cells(rect_start, cell)
+	var w := absi(cell.x - rect_start.x) + 1
+	var h := absi(cell.y - rect_start.y) + 1
+	var label := "%s  %d x %d yd" % [T.NAMES[t], w * 10, h * 10]
+	var label_col := Color.WHITE
+	if not sandbox:
+		var cost: int = club.paint_cost(course, cells, t)
+		label += "  $%d" % cost
+		if cost > club.money:
+			label_col = Color(1, 0.45, 0.4)
+	overlay.set_area_hover(cells, T.COLORS[t].lightened(0.4), label, Vector2(cell) + Vector2(1, 1), label_col)
+
+
 func _apply_at_mouse() -> void:
 	if busy:
 		return
@@ -1150,6 +1198,11 @@ func _apply_at_mouse() -> void:
 	if not course.in_bounds(cell):
 		return
 	var brushing := current_tool < TOOL_TEE or current_tool >= TOOL_RAISE
+	if current_tool < TOOL_TEE and last_stroke_cell.x > -9999:
+		if last_stroke_cell != cell:
+			_paint_stroke(last_stroke_cell, cell)
+		last_stroke_cell = cell
+		return
 	if brushing and last_stroke_cell.x > -9999 and last_stroke_cell != cell:
 		# A fast drag skips cells between mouse events: fill in the line between.
 		var from := Vector2(last_stroke_cell)
@@ -1165,6 +1218,21 @@ func _apply_at_mouse() -> void:
 		return # same cell again: nothing new to paint
 	last_stroke_cell = cell
 	_apply_cell(cell)
+
+
+## Freehand painting: everything the brush covers from one mouse position to the
+## next (fast drags skip cells), painted and paid for in one go so the course
+## and panels refresh once per mouse move rather than once per cell.
+func _paint_stroke(from_cell: Vector2i, to_cell: Vector2i) -> void:
+	var from := Vector2(from_cell)
+	var to := Vector2(to_cell)
+	var n := ceili(from.distance_to(to))
+	var covered := {}
+	for i in range(1, n + 1):
+		var c := Vector2i(from.lerp(to, float(i) / n).round())
+		for b in course.cells_in_brush(c, brush - 1):
+			covered[b] = true
+	_paint_cells_paid(covered.keys(), T.ROUGH if erasing else current_tool)
 
 
 func _apply_cell(cell: Vector2i) -> void:

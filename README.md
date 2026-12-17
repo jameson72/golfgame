@@ -25,10 +25,10 @@ settings) and **F1** or the **?** button shows every control. There are three sa
 | --- | --- |
 | Keys 1 to 9 or the toolbar | Rough, Fairway, Green, Sand, Water, Trees, Path, Tee, Cup |
 | Key 0, or pick from the building list | Build: click to place, right-click to remove (half refund), R turns it |
-| Left drag | Paint terrain (every tile the brush passes, even on fast drags), or click to place the tee or cup of the current hole |
-| Shift + left drag | Fill a rectangle with the current ground type (Shift + right drag fills it with rough) |
+| Left drag | Fill a rectangle of the current ground type from where you pressed to where you let go (a preview shows its size and cost; Esc or the other button cancels). Paths paint a freehand line instead. Click to paint one brush, or place the tee or cup of the current hole |
+| Shift + left drag | Paint freehand with the brush (every tile it passes, even on fast drags). For paths, Shift gives the rectangle |
 | - / = or the Brush list | Brush size 1 to 6 |
-| Right drag | Erase back to rough |
+| Right drag | Erase back to rough, as a rectangle (Shift for freehand) |
 | Middle drag, WASD or arrows | Pan |
 | Mouse wheel | Zoom |
 | Q / E | Rotate the view a quarter turn |
