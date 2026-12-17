@@ -76,34 +76,42 @@ func _ready() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	hud = PanelContainer.new()
-	# The HUD takes the side panel's place while playing.
-	hud.position = Vector2(1130, 44)
-	hud.custom_minimum_size = Vector2(266, 600)
+	# A compact swing box at the bottom right, in the hole box's place.
 	hud.visible = false
 	layer.add_child(hud)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 4)
 	hud.add_child(box)
+	var top_row := HBoxContainer.new()
+	box.add_child(top_row)
 	info = RichTextLabel.new()
 	info.bbcode_enabled = true
 	info.fit_content = true
 	info.scroll_active = false
-	info.custom_minimum_size = Vector2(METER_W + 20, 0)
-	info.add_theme_font_size_override("normal_font_size", 13)
-	info.add_theme_font_size_override("bold_font_size", 13)
-	box.add_child(info)
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.custom_minimum_size = Vector2(METER_W - 70, 0)
+	info.add_theme_font_size_override("normal_font_size", 12)
+	info.add_theme_font_size_override("bold_font_size", 12)
+	top_row.add_child(info)
+	# Shot options live in a popup menu instead of a row of buttons.
+	var opts := MenuButton.new()
+	opts.text = "Shot..."
+	opts.flat = false
+	opts.focus_mode = Control.FOCUS_NONE
+	opts.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	opts.tooltip_text = "Change club, caddie's aim, stop playing"
+	var pm := opts.get_popup()
+	pm.add_item("Longer club  (W)", 0)
+	pm.add_item("Shorter club  (S)", 1)
+	pm.add_item("Caddie's aim  (C)", 2)
+	pm.add_separator()
+	pm.add_item("Stop playing  (Esc)", 3)
+	pm.id_pressed.connect(_on_shot_option)
+	top_row.add_child(opts)
 	meter = Control.new()
 	meter.custom_minimum_size = Vector2(METER_W + 20, 50)
 	meter.draw.connect(_draw_meter)
 	box.add_child(meter)
-	var row := HBoxContainer.new()
-	box.add_child(row)
-	_button(row, "Longer club (W)", func() -> void: _change_club(-1))
-	_button(row, "Shorter club (S)", func() -> void: _change_club(1))
-	var row2 := HBoxContainer.new()
-	box.add_child(row2)
-	_button(row2, "Caddie's aim (C)", _caddie_aim)
-	_button(row2, "Stop playing (Esc)", quit)
 	hint = Label.new()
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.custom_minimum_size = Vector2(METER_W + 20, 0)
@@ -115,7 +123,7 @@ func _ready() -> void:
 	shots_label.bbcode_enabled = true
 	shots_label.scroll_following = true
 	shots_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	shots_label.custom_minimum_size = Vector2(METER_W + 20, 120)
+	shots_label.custom_minimum_size = Vector2(METER_W + 20, 70)
 	shots_label.add_theme_font_size_override("normal_font_size", 12)
 	shots_label.add_theme_font_size_override("bold_font_size", 12)
 	box.add_child(shots_label)
@@ -136,11 +144,10 @@ func _ready() -> void:
 		host.view.rotated.connect(queue_redraw)
 
 
-## Puts the swing panel where the side panel sits (right edge, under the toolbar).
+## Puts the swing box in the bottom-right corner, where the hole box sits.
 func layout(vp: Vector2) -> void:
-	hud.position = Vector2(vp.x - host.SIDE_W, 44)
-	hud.custom_minimum_size.y = vp.y - 50.0
-	hud.size.y = vp.y - 50.0
+	hud.reset_size()
+	hud.position = Vector2(vp.x - hud.size.x - 4, vp.y - hud.size.y - 4)
 
 
 func _button(parent: Control, text: String, cb: Callable) -> void:
@@ -212,7 +219,7 @@ func start(pro: Dictionary, from_first: bool = false) -> void:
 	host.last_scores.fill(null)
 	host.overlay.character = pro.character
 	hud.visible = true
-	host.side_panel.visible = false
+	host.info_panel.visible = false
 	host._log("\n[b]You're out with %s.[/b] Click to aim, tap Space to swing." % pro.name)
 	_start_hole(0)
 
@@ -307,7 +314,7 @@ func quit() -> void:
 	if summary_dialog.visible:
 		summary_dialog.hide()
 	hud.visible = false
-	host.side_panel.visible = true
+	host.info_panel.visible = true
 	host.busy = false
 	host.overlay.clear()
 	host.overlay.character = "golfer_a"
@@ -626,6 +633,8 @@ func _show_lines() -> void:
 
 
 func _update_hud() -> void:
+	# The box grows and shrinks with its text; keep it in the corner.
+	_relayout.call_deferred()
 	if not active:
 		return
 	var course = host.course
@@ -687,6 +696,19 @@ static func _lie_word(lie: int) -> String:
 	if lie == -1:
 		return "Out of bounds"
 	return T.NAMES[lie]
+
+
+func _on_shot_option(id: int) -> void:
+	match id:
+		0: _change_club(-1)
+		1: _change_club(1)
+		2: _caddie_aim()
+		3: quit()
+
+
+func _relayout() -> void:
+	if hud.visible:
+		layout(hud.get_viewport_rect().size)
 
 
 func _meter_x(v: float) -> float:

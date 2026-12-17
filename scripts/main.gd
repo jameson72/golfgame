@@ -50,8 +50,8 @@ const PAN_SPEED := 700.0
 const LEGACY_SAVE_PATH := "user://course.json"
 const SLOT_PATH := "user://slot_%d.json"
 const SIM_COUNT := 50
-## Width of the side panel on the right, and the room the scorecard needs at the bottom.
-const SIDE_W := 270.0
+## Width of the hole box at the bottom right, and the room the scorecard needs at the bottom.
+const INFO_W := 360.0
 const SCORECARD_H := 148.0
 
 var course = CourseData.new()
@@ -102,7 +102,14 @@ var undo_stack: Array = []
 const UNDO_LIMIT := 40
 var averages: Array = []
 
-var tool_buttons: Array = []
+## The top bar's tool groups: each opens a list of its tools.
+const TOOL_GROUPS := [
+	{"name": "Terrain", "tools": [0, 1, 2, 3, 4, 5, 6], "tip": "Paint rough, fairway, green, sand, water, trees or path (keys 1-7)"},
+	{"name": "Hole", "tools": [TOOL_TEE, TOOL_CUP], "tip": "Place the tee (8) and the cup (9)"},
+	{"name": "Land", "tools": [TOOL_RAISE, TOOL_LOWER, TOOL_LEVEL], "tip": "Raise ( ] ), lower ( [ ) or level ( \\ ) the ground"},
+	{"name": "Build", "tools": [TOOL_BUILD], "tip": "Buildings and decorations (0, R turns)"},
+]
+var tool_group_buttons: Array = []
 var status_label: Label
 var hole_label: Label
 var log_label: RichTextLabel
@@ -131,8 +138,9 @@ var day_report: AcceptDialog
 var play: Node2D
 ## Sound effects, ambience and music.
 var sfx: Node
-## The building and club side panel (hidden while playing yourself).
-var side_panel: PanelContainer
+## The hole box at the bottom right: hole picker, hole stats, clock and log
+## (hidden while playing yourself).
+var info_panel: PanelContainer
 var top_bar: PanelContainer
 var ui_layer: CanvasLayer
 var music_button: Button
@@ -232,9 +240,9 @@ func new_game(kind: String) -> void:
 	current_slot = 0
 	overlay.clear()
 	log_label.clear()
-	_log("[b]Welcome![/b] Paint terrain, place tees and cups, then press [b]Play round[/b].")
+	_log("[b]Welcome![/b] Paint terrain, place tees and cups, then pick [b]Play > Watch a round[/b].")
 	_log("Press [b]P[/b] to take a pro out and play the course yourself. [b]F1[/b] lists every control, [b]Esc[/b] opens the menu.")
-	_log("Set a green fee and press [b]x1[/b] (side panel) to start the clock: golfers arrive and days roll by. [b]Goals[/b] (top bar) suggests what to aim for.")
+	_log("Set a green fee and press [b]x1[/b] (top bar) to start the clock: golfers arrive and days roll by. [b]Goals[/b] (top bar) suggests what to aim for.")
 	_update_money()
 	_refresh_panels()
 	view.queue_redraw()
@@ -277,50 +285,41 @@ func _build_ui() -> void:
 	bar.add_theme_constant_override("separation", 4)
 	top.add_child(bar)
 
-	var group := ButtonGroup.new()
+	# Building tools, grouped: each button opens a short list under it and shows
+	# the tool last picked from it.
 	var names: Array = T.NAMES.duplicate()
 	names.append("Tee")
 	names.append("Cup")
-	names.append("Build (0, R turns)")
-	names.append("Raise ground (])")
-	names.append("Lower ground ([)")
-	names.append("Level ground (\\)")
-	for i in names.size():
-		var b := Button.new()
-		b.icon = TOOL_ICONS[i]
-		b.tooltip_text = ("%d: %s" % [(i + 1) % 10, names[i]]) if i < 10 else names[i]
-		b.toggle_mode = true
-		b.button_group = group
-		b.focus_mode = Control.FOCUS_NONE
-		b.button_pressed = (i == current_tool)
-		b.pressed.connect(_select_tool.bind(i))
-		bar.add_child(b)
-		tool_buttons.append(b)
-
-	var build_opt := OptionButton.new()
-	build_opt.focus_mode = Control.FOCUS_NONE
-	build_opt.fit_to_longest_item = false
-	build_opt.clip_text = true
-	build_opt.custom_minimum_size.x = 150
-	for id in Buildings.ORDER:
-		build_opt.add_item("%s $%d" % [Buildings.TYPES[id].name, Buildings.TYPES[id].cost])
-	build_opt.item_selected.connect(func(idx: int) -> void:
-		build_type = Buildings.ORDER[idx]
-		_select_tool(TOOL_BUILD))
-	bar.add_child(build_opt)
-	bar.add_child(VSeparator.new())
+	names.append("Building")
+	names.append("Raise ground")
+	names.append("Lower ground")
+	names.append("Level ground")
+	var keys := {TOOL_RAISE: "]", TOOL_LOWER: "[", TOOL_LEVEL: "\\"}
+	for g in TOOL_GROUPS:
+		var box := _drop_button(bar, g.name, TOOL_ICONS[g.tools[0]], g.tip)
+		var gb: Button = box.get_meta("button")
+		tool_group_buttons.append(gb)
+		if g.name == "Build":
+			_build_list(box)
+			continue
+		for i in g.tools:
+			var key: String = keys.get(i, str((i + 1) % 10))
+			_popup_item(box, TOOL_ICONS[i], "%s  (%s)" % [names[i], key], func() -> void: _select_tool(i))
 	brush_opt = OptionButton.new()
 	brush_opt.focus_mode = Control.FOCUS_NONE
 	brush_opt.fit_to_longest_item = false
-	brush_opt.custom_minimum_size.x = 92
+	brush_opt.custom_minimum_size.x = 64
 	brush_opt.tooltip_text = "Brush size (- and = keys). Shift+drag fills a rectangle."
 	for s in range(1, MAX_BRUSH + 1):
-		brush_opt.add_item("Brush %d" % s)
-	brush_opt.item_selected.connect(func(idx: int) -> void: brush = idx + 1)
+		brush_opt.add_item("%d" % s)
+	brush_opt.item_selected.connect(func(idx: int) -> void:
+		brush = idx + 1
+		_update_hover())
 	var brush_icon := TextureRect.new()
 	brush_icon.texture = preload("res://assets/ui/icon_brush_size.png")
 	brush_icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
 	brush_icon.tooltip_text = brush_opt.tooltip_text
+	brush_icon.mouse_filter = Control.MOUSE_FILTER_STOP
 	bar.add_child(brush_icon)
 	bar.add_child(brush_opt)
 	bar.add_child(VSeparator.new())
@@ -328,93 +327,46 @@ func _build_ui() -> void:
 	_add_icon_button(bar, preload("res://assets/ui/icon_rotate_right.png"), "Rotate right (E)", _rotate.bind(1))
 	_add_icon_button(bar, preload("res://assets/ui/icon_undo.png"), "Undo (Ctrl+Z)", _undo)
 	bar.add_child(VSeparator.new())
-	money_label = Label.new()
-	bar.add_child(money_label)
-	money_label.tooltip_text = "Money, reputation (stars out of 5) and the day"
-	money_label.mouse_filter = Control.MOUSE_FILTER_STOP
-	bar.add_child(VSeparator.new())
-	_add_button(bar, "Goals", _show_goals)
-	music_button = Button.new()
-	music_button.icon = ICON_MUSIC_ON
-	music_button.tooltip_text = "Music on / off (M)"
-	music_button.focus_mode = Control.FOCUS_NONE
-	music_button.pressed.connect(_toggle_music)
-	bar.add_child(music_button)
-	_add_icon_button(bar, preload("res://assets/ui/icon_help.png"), "Controls (F1)", func() -> void: menus.toggle_help())
-	_add_icon_button(bar, preload("res://assets/ui/icon_menu.png"), "Menu: save, load, settings (Esc)", func() -> void:
-		if not busy:
-			menus.open_pause())
 
-	# Side panel.
-	var side_bg := PanelContainer.new()
-	side_panel = side_bg
-	side_bg.position = Vector2(1130, 44)
-	side_bg.custom_minimum_size = Vector2(266, 600)
-	layer.add_child(side_bg)
-	var side := VBoxContainer.new()
-	side.add_theme_constant_override("separation", 6)
-	side_bg.add_child(side)
+	# Play: watch a golfer, run a batch, or take a pro out yourself.
+	var play_box := _drop_button(bar, "Play", preload("res://assets/ui/icon_play.png"), "Test the course or play it yourself")
+	_popup_item(play_box, preload("res://assets/ui/icon_play.png"), "Play it yourself  (P)", _on_play_yourself)
+	play_box.add_child(HSeparator.new())
+	_popup_item(play_box, null, "Watch this hole  (Space)", _on_play_hole)
+	_popup_item(play_box, null, "Watch a round", _on_play_round)
+	_popup_item(play_box, null, "Sim %d rounds" % SIM_COUNT, _on_sim_many)
+	skill_label = Label.new()
+	skill_label.add_theme_font_size_override("font_size", 12)
+	play_box.add_child(skill_label)
+	var slider := HSlider.new()
+	slider.min_value = 0.0
+	slider.max_value = 1.0
+	slider.step = 0.05
+	slider.value = skill
+	slider.focus_mode = Control.FOCUS_NONE
+	slider.custom_minimum_size.x = 200
+	slider.tooltip_text = "How good the golfers you watch are"
+	slider.value_changed.connect(func(v: float) -> void:
+		skill = v
+		_update_skill_label())
+	play_box.add_child(slider)
+	_update_skill_label()
 
-	var hole_row := HBoxContainer.new()
-	side.add_child(hole_row)
-	_add_button(hole_row, "<", _change_hole.bind(-1))
-	hole_label = Label.new()
-	hole_label.custom_minimum_size = Vector2(110, 0)
-	hole_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hole_row.add_child(hole_label)
-	_add_button(hole_row, ">", _change_hole.bind(1))
-	_add_button(hole_row, "+", _on_add_hole)
-	_add_button(hole_row, "-", _on_remove_hole)
-
-	status_label = Label.new()
-	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status_label.custom_minimum_size = Vector2(250, 0)
-	side.add_child(status_label)
-
-	var course_row := HBoxContainer.new()
-	side.add_child(course_row)
-	var sample_button := Button.new()
-	sample_button.text = "Sample"
-	sample_button.focus_mode = Control.FOCUS_NONE
-	sample_button.tooltip_text = "Load a ready-made course"
-	var sample_menu := PopupMenu.new()
-	sample_menu.add_item("3-hole starter course", 0)
-	sample_menu.add_item("9-hole showcase course", 1)
-	sample_menu.id_pressed.connect(_on_sample)
-	sample_button.add_child(sample_menu)
-	sample_button.pressed.connect(func() -> void:
-		sample_menu.position = Vector2i(sample_button.get_screen_position() + Vector2(0, sample_button.size.y))
-		sample_menu.popup())
-	course_row.add_child(sample_button)
-	_add_button(course_row, "Clear", _on_clear)
-	freeplay_controls.append(sample_button)
-	freeplay_controls.append(course_row.get_child(course_row.get_child_count() - 1))
-	_add_button(course_row, "Save", func() -> void: menus.open_slots("save"))
-	_add_button(course_row, "Load", func() -> void:
-		if not busy:
-			menus.open_slots("load"))
-
-	var play_row := HBoxContainer.new()
-	side.add_child(play_row)
-	_add_button(play_row, "Play hole", _on_play_hole)
-	_add_button(play_row, "Play round", _on_play_round)
-	_add_button(play_row, "Sim %d" % SIM_COUNT, _on_sim_many)
-	var you_row := HBoxContainer.new()
-	side.add_child(you_row)
-	_add_button(you_row, "Play it yourself (P)", _on_play_yourself)
-	(you_row.get_child(0) as Button).icon = preload("res://assets/ui/icon_play.png")
-
+	# Club: prices, members and staff.
+	var club_box := _drop_button(bar, "Club", preload("res://assets/ui/icon_money.png"), "Green fee, memberships, staff and the day report")
 	var club_row := HBoxContainer.new()
-	side.add_child(club_row)
+	club_box.add_child(club_row)
 	var fee_label := Label.new()
-	fee_label.text = "Fee $"
+	fee_label.text = "Green fee $"
 	fee_label.tooltip_text = "Green fee per hole"
+	fee_label.custom_minimum_size.x = 125
 	club_row.add_child(fee_label)
 	var fee := SpinBox.new()
 	fee_box = fee
 	fee.min_value = 0
 	fee.max_value = 100
 	fee.value = club.green_fee_per_hole
+	fee.suffix = "/hole"
 	fee.focus_mode = Control.FOCUS_NONE
 	fee.get_line_edit().focus_mode = Control.FOCUS_CLICK
 	fee.value_changed.connect(func(v: float) -> void:
@@ -425,13 +377,11 @@ func _build_ui() -> void:
 		fee.apply()
 		fee.get_line_edit().release_focus())
 	club_row.add_child(fee)
-	var per_hole := Label.new()
-	per_hole.text = " per hole"
-	club_row.add_child(per_hole)
 	var dues_row := HBoxContainer.new()
-	side.add_child(dues_row)
+	club_box.add_child(dues_row)
 	var dues_label := Label.new()
 	dues_label.text = "Member dues $"
+	dues_label.custom_minimum_size.x = 125
 	dues_label.tooltip_text = "Weekly membership dues. 0 = no memberships. Very happy visitors may join if the dues\nare worth it to them; members pay every week instead of green fees, play often,\nand cancel if the course is worn or slow."
 	dues_label.mouse_filter = Control.MOUSE_FILTER_STOP
 	dues_row.add_child(dues_label)
@@ -440,6 +390,7 @@ func _build_ui() -> void:
 	dues_box.max_value = 1000
 	dues_box.step = 5
 	dues_box.value = club.membership_dues
+	dues_box.suffix = "/wk"
 	dues_box.tooltip_text = dues_label.tooltip_text
 	dues_box.focus_mode = Control.FOCUS_NONE
 	dues_box.get_line_edit().focus_mode = Control.FOCUS_NONE
@@ -447,35 +398,10 @@ func _build_ui() -> void:
 		club.membership_dues = int(v)
 		_update_money())
 	dues_row.add_child(dues_box)
-	var per_week := Label.new()
-	per_week.text = " /wk"
-	dues_row.add_child(per_week)
-	# The clock: time runs on its own, days roll over, golfers play live.
-	day_controls = HBoxContainer.new()
-	side.add_child(day_controls)
-	var clock_group := ButtonGroup.new()
-	for spec in [["Pause", 0], ["x1", 1], ["x2", 2], ["x3", 3]]:
-		var b := Button.new()
-		b.text = spec[0]
-		b.toggle_mode = true
-		b.button_group = clock_group
-		b.focus_mode = Control.FOCUS_NONE
-		b.button_pressed = spec[1] == 0
-		b.tooltip_text = "Pause the clock (Tab)" if spec[1] == 0 else "Run the clock at %s speed (Tab pauses and resumes)" % spec[0]
-		b.pressed.connect(set_clock.bind(spec[1]))
-		day_controls.add_child(b)
-		clock_buttons.append(b)
-	_add_button(day_controls, "Report", func() -> void:
-		if not last_report.is_empty():
-			day_report.show_report(last_report))
-	clock_label = Label.new()
-	clock_label.add_theme_font_size_override("font_size", 11)
-	clock_label.modulate = Color(1, 1, 1, 0.8)
-	side.add_child(clock_label)
 	for id in Club.STAFF:
 		var info: Dictionary = Club.STAFF[id]
 		var staff_row := HBoxContainer.new()
-		side.add_child(staff_row)
+		club_box.add_child(staff_row)
 		var lbl := Label.new()
 		lbl.text = info.label
 		lbl.custom_minimum_size.x = 125
@@ -500,35 +426,98 @@ func _build_ui() -> void:
 	sandbox_box.toggled.connect(func(on: bool) -> void:
 		sandbox = on
 		_update_money())
-	side.add_child(sandbox_box)
+	club_box.add_child(sandbox_box)
 	freeplay_controls.append(sandbox_box)
+	club_box.add_child(HSeparator.new())
+	_popup_item(club_box, null, "Last day's report", func() -> void:
+		if not last_report.is_empty():
+			day_report.show_report(last_report))
 
-	skill_label = Label.new()
-	side.add_child(skill_label)
-	var slider := HSlider.new()
-	slider.min_value = 0.0
-	slider.max_value = 1.0
-	slider.step = 0.05
-	slider.value = skill
-	slider.focus_mode = Control.FOCUS_NONE
-	slider.value_changed.connect(func(v: float) -> void:
-		skill = v
-		_update_skill_label())
-	side.add_child(slider)
-	_update_skill_label()
+	# Course: samples, clearing, saving and loading.
+	var course_box := _drop_button(bar, "Course", null, "Save, load, sample courses")
+	freeplay_controls.append(_popup_item(course_box, null, "Load the 3-hole starter course", _on_sample.bind(0)))
+	freeplay_controls.append(_popup_item(course_box, null, "Load the 9-hole showcase course", _on_sample.bind(1)))
+	freeplay_controls.append(_popup_item(course_box, null, "Clear the map", _on_clear))
+	_popup_item(course_box, null, "Save...", func() -> void: menus.open_slots("save"))
+	_popup_item(course_box, null, "Load...", func() -> void:
+		if not busy:
+			menus.open_slots("load"))
+	bar.add_child(VSeparator.new())
 
+	# The clock: time runs on its own, days roll over, golfers play live.
+	day_controls = HBoxContainer.new()
+	day_controls.add_theme_constant_override("separation", 0)
+	bar.add_child(day_controls)
+	var clock_group := ButtonGroup.new()
+	for spec in [["||", 0], ["x1", 1], ["x2", 2], ["x3", 3]]:
+		var b := Button.new()
+		b.text = spec[0]
+		b.toggle_mode = true
+		b.button_group = clock_group
+		b.focus_mode = Control.FOCUS_NONE
+		b.button_pressed = spec[1] == 0
+		b.custom_minimum_size.x = 32
+		b.tooltip_text = "Pause the clock (Tab)" if spec[1] == 0 else "Run the clock at %s speed (Tab pauses and resumes)" % spec[0]
+		b.pressed.connect(set_clock.bind(spec[1]))
+		day_controls.add_child(b)
+		clock_buttons.append(b)
+	bar.add_child(VSeparator.new())
+	money_label = Label.new()
+	bar.add_child(money_label)
+	money_label.tooltip_text = "Money, reputation (stars out of 5) and the day"
+	money_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	money_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_add_button(bar, "Goals", _show_goals)
+	music_button = Button.new()
+	music_button.icon = ICON_MUSIC_ON
+	music_button.tooltip_text = "Music on / off (M)"
+	music_button.focus_mode = Control.FOCUS_NONE
+	music_button.pressed.connect(_toggle_music)
+	bar.add_child(music_button)
+	_add_icon_button(bar, preload("res://assets/ui/icon_help.png"), "Controls (F1)", func() -> void: menus.toggle_help())
+	_add_icon_button(bar, preload("res://assets/ui/icon_menu.png"), "Menu: save, load, settings (Esc)", func() -> void:
+		if not busy:
+			menus.open_pause())
+	_select_tool(current_tool)
+
+	# The hole box (bottom right): which hole, how it plays, the clock and the log.
+	var info_bg := PanelContainer.new()
+	info_panel = info_bg
+	info_bg.custom_minimum_size = Vector2(INFO_W, 0)
+	layer.add_child(info_bg)
+	var side := VBoxContainer.new()
+	side.add_theme_constant_override("separation", 2)
+	info_bg.add_child(side)
+	var hole_row := HBoxContainer.new()
+	side.add_child(hole_row)
+	_add_button(hole_row, "<", _change_hole.bind(-1))
+	hole_label = Label.new()
+	hole_label.custom_minimum_size = Vector2(110, 0)
+	hole_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hole_row.add_child(hole_label)
+	_add_button(hole_row, ">", _change_hole.bind(1))
+	_add_button(hole_row, "+", _on_add_hole)
+	(hole_row.get_child(hole_row.get_child_count() - 1) as Button).tooltip_text = "Add a hole"
+	_add_button(hole_row, "-", _on_remove_hole)
+	(hole_row.get_child(hole_row.get_child_count() - 1) as Button).tooltip_text = "Remove this hole"
+	status_label = Label.new()
+	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status_label.add_theme_font_size_override("font_size", 12)
+	status_label.custom_minimum_size.x = INFO_W - 16
+	side.add_child(status_label)
+	clock_label = Label.new()
+	clock_label.add_theme_font_size_override("font_size", 11)
+	clock_label.modulate = Color(1, 1, 1, 0.8)
+	clock_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	clock_label.custom_minimum_size.x = INFO_W - 16
+	side.add_child(clock_label)
 	log_label = RichTextLabel.new()
 	log_label.bbcode_enabled = true
 	log_label.scroll_following = true
-	log_label.custom_minimum_size = Vector2(250, 330)
-	log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	log_label.custom_minimum_size = Vector2(INFO_W - 16, 96)
+	log_label.add_theme_font_size_override("normal_font_size", 12)
+	log_label.add_theme_font_size_override("bold_font_size", 12)
 	side.add_child(log_label)
-
-	var help := Label.new()
-	help.text = "Keys 1-9, 0: tools   R: turn building\nLeft drag: paint / place   Right drag: erase\nShift+drag: fill a rectangle   - / =: brush size\nMiddle drag or WASD: pan   Wheel: zoom\nQ / E: rotate   Ctrl+Z: undo   Space: play hole\n] / [: raise / lower ground   \\: level ground\nP: play it yourself   M: music on/off   Tab: pause / run the clock"
-	help.add_theme_font_size_override("font_size", 11)
-	help.modulate = Color(1, 1, 1, 0.7)
-	side.add_child(help)
 
 	day_report = DayReport.new()
 	layer.add_child(day_report)
@@ -540,10 +529,75 @@ func _build_ui() -> void:
 	_layout.call_deferred()
 
 
-## Screen area the side panel, toolbar and scorecard leave free for the course.
+## A top-bar button that opens a small panel of controls under it. Returns the
+## panel's list (its button is in the "button" meta).
+func _drop_button(bar: Control, text: String, icon: Texture2D, tip: String) -> VBoxContainer:
+	var b := Button.new()
+	b.text = text
+	b.icon = icon
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	bar.add_child(b)
+	var pop := PopupPanel.new()
+	b.add_child(pop)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 3)
+	box.set_meta("button", b)
+	box.set_meta("popup", pop)
+	pop.add_child(box)
+	# A click on the button while its panel is open just closes it.
+	var hidden_at := [-1000]
+	pop.popup_hide.connect(func() -> void: hidden_at[0] = Time.get_ticks_msec())
+	b.pressed.connect(func() -> void:
+		if Time.get_ticks_msec() - hidden_at[0] < 250:
+			return
+		pop.reset_size()
+		pop.position = Vector2i(b.get_screen_position() + Vector2(0, b.size.y + 2))
+		pop.popup())
+	return box
+
+
+## A row in a drop-down panel; picking it closes the panel.
+func _popup_item(box: VBoxContainer, icon: Texture2D, text: String, cb: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.icon = icon
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(func() -> void:
+		(box.get_meta("popup") as PopupPanel).hide()
+		cb.call())
+	box.add_child(b)
+	return b
+
+
+## The Build list: every building and decoration with its cost.
+func _build_list(box: VBoxContainer) -> void:
+	var hint := Label.new()
+	hint.text = "Key 0 picks the last one. R turns it."
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.modulate = Color(1, 1, 1, 0.7)
+	box.add_child(hint)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	box.add_child(grid)
+	for id in Buildings.ORDER:
+		var b := Button.new()
+		b.text = "%s  $%d" % [Buildings.TYPES[id].name, Buildings.TYPES[id].cost]
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_font_size_override("font_size", 12)
+		b.pressed.connect(func() -> void:
+			(box.get_meta("popup") as PopupPanel).hide()
+			build_type = id
+			_select_tool(TOOL_BUILD))
+		grid.add_child(b)
+
+
+## Screen area the toolbar and the bottom row (scorecard, hole box) leave free for the course.
 func view_free() -> Rect2:
 	var vp := get_viewport_rect().size
-	return Rect2(0, 40, maxf(200.0, vp.x - SIDE_W - 5.0), maxf(200.0, vp.y - 40.0 - SCORECARD_H - 7.0))
+	return Rect2(0, 40, maxf(200.0, vp.x), maxf(200.0, vp.y - 40.0 - SCORECARD_H - 7.0))
 
 
 ## Keeps the panels at the window's edges when it is resized or maximized.
@@ -551,9 +605,8 @@ func _layout() -> void:
 	var vp := get_viewport_rect().size
 	top_bar.custom_minimum_size.x = vp.x
 	top_bar.size.x = vp.x
-	side_panel.position = Vector2(vp.x - SIDE_W, 44)
-	side_panel.custom_minimum_size.y = vp.y - 50.0
-	side_panel.size.y = vp.y - 50.0
+	info_panel.reset_size()
+	info_panel.position = Vector2(vp.x - INFO_W - 4, vp.y - info_panel.size.y - 4)
 	scorecard.position = Vector2(4, vp.y - SCORECARD_H)
 	if play != null:
 		play.layout(vp)
@@ -597,7 +650,13 @@ func _update_skill_label() -> void:
 
 func _select_tool(i: int) -> void:
 	current_tool = i
-	tool_buttons[i].button_pressed = true
+	for g in TOOL_GROUPS.size():
+		var b: Button = tool_group_buttons[g]
+		var has: bool = TOOL_GROUPS[g].tools.has(i)
+		b.toggle_mode = true
+		b.set_pressed_no_signal(has)
+		if has:
+			b.icon = TOOL_ICONS[i]
 
 
 func _on_course_changed() -> void:
@@ -700,7 +759,7 @@ func camera_target_for(p: Vector2, zoom: float) -> Vector2:
 
 
 func _move_camera(target: Vector2, zoom: float, smooth: bool) -> void:
-	# Offset so the point sits in the middle of the free area, not under the side panel.
+	# Offset so the point sits in the middle of the free area, clear of the panels.
 	target = camera_target_for(target, zoom)
 	if camera_tween != null and camera_tween.is_valid():
 		camera_tween.kill()
