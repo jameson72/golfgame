@@ -17,6 +17,7 @@ const PixelTheme = preload("res://scripts/ui/pixel_theme.gd")
 const Buildings = preload("res://scripts/sim/buildings.gd")
 const Goals = preload("res://scripts/sim/goals.gd")
 const PlayMode = preload("res://scripts/play/play_mode.gd")
+const GolferPanel = preload("res://scripts/ui/golfer_panel.gd")
 const Audio = preload("res://scripts/audio.gd")
 const Settings = preload("res://scripts/settings.gd")
 const Menus = preload("res://scripts/ui/menus.gd")
@@ -64,6 +65,8 @@ var view: Node2D
 var overlay: Node2D
 var objects: Node2D
 var crowd: Node2D
+## Popup about the golfer you clicked on (ui/golfer_panel.gd).
+var golfer_panel: PanelContainer
 ## The report of the day being replayed, shown when the replay ends.
 var day_controls: HBoxContainer
 ## The clock: 0 = paused, 1-3 = speed. Days run on their own while it's going.
@@ -200,6 +203,10 @@ func _ready() -> void:
 	career_ui.host = self
 	add_child(career_ui)
 	career_ui.build_panel(ui_layer)
+	golfer_panel = GolferPanel.new()
+	golfer_panel.host = self
+	golfer_panel.crowd = crowd
+	ui_layer.add_child(golfer_panel)
 	play.hole_scored.connect(_on_pro_hole)
 	play.stopped.connect(func(scores: Dictionary) -> void: career_ui.on_play_stopped(scores))
 	# The 9-hole sample sits behind the title screen.
@@ -851,6 +858,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_MIDDLE:
 				panning = mb.pressed
 			MOUSE_BUTTON_LEFT:
+				# Clicking a golfer on the course opens their panel instead of painting.
+				if mb.pressed and golfer_panel.try_pick(crowd.get_global_mouse_position()):
+					return
 				if _rect_button(mb, false):
 					return
 				painting = mb.pressed

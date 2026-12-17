@@ -6,6 +6,7 @@ extends RefCounted
 const T = preload("res://scripts/sim/terrain.gd")
 const GolferSim = preload("res://scripts/sim/golfer_sim.gd")
 const Thoughts = preload("res://scripts/sim/thoughts.gd")
+const Opinions = preload("res://scripts/sim/opinions.gd")
 const GolferTypes = preload("res://scripts/sim/golfer_types.gd")
 const Buildings = preload("res://scripts/sim/buildings.gd")
 const DayTimeline = preload("res://scripts/sim/day_timeline.gd")
@@ -387,10 +388,12 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 		var pts_sum := 0.0
 		var total := 0
 		var par_total := 0
+		var hole_pts: Array = []
 		for hi in n_holes:
 			var h: Dictionary = results[p][hi]
 			var info: Dictionary = hole_info[hi]
 			var pts := hole_points(h, info, taste, temper, expect_over)
+			hole_pts.append(pts)
 			pts_sum += pts
 			total += h.strokes
 			par_total += h.par
@@ -445,6 +448,8 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 				rounds.append({"hole": h.hole, "shots": h.shots, "thought": h.thought,
 					"strokes": h.strokes, "par": h.par})
 			golfer_report.rounds = rounds
+			golfer_report.profile = _profile(g, results[p], hole_info, hole_pts, waits, taste, temper,
+				expect_over, START_SATISFACTION + price_term + facilities.happiness, sat, facilities.notes, n_holes)
 		report.golfers.append(golfer_report)
 
 	report.visitors = players.size()
@@ -483,6 +488,52 @@ func simulate_day(course, rng: RandomNumberGenerator, keep_shots: bool = false) 
 	update_condition(course, played)
 	_finish_day(report, income, upkeep)
 	return report
+
+
+## Everything the golfer panel shows about one golfer: who they are, their mood
+## after each hole (ending on their day's satisfaction) and what they made of
+## each hole and the club. base: satisfaction before any golf is played.
+func _profile(g: Dictionary, row: Array, hole_info: Array, hole_pts: Array, waits: Dictionary,
+		taste: Dictionary, temper: float, expect_over: float, base: float, sat: float,
+		notes: Array, n_holes: int) -> Dictionary:
+	var holes: Array = []
+	var pts_sum := 0.0
+	var wait_sum := 0.0
+	for hi in row.size():
+		var h: Dictionary = row[hi]
+		var w: float = waits.get(h.hole, 0.0)
+		pts_sum += hole_pts[hi]
+		wait_sum += maxf(0.0, w - WAIT_FREE) * WAIT_PENALTY_PER_SEC * temper
+		var mood := clampf(base + pts_sum / n_holes * HOLE_POINTS_SCALE
+			- minf(wait_sum * WAIT_REF_HOLES / n_holes, WAIT_PENALTY_MAX), 0.0, 100.0)
+		if hi == row.size() - 1:
+			mood = sat # the last hole lands on the day's satisfaction exactly
+		var hv := Opinions.hole_view(h, hole_info[hi], taste, hole_pts[hi], w, expect_over)
+		hv.hole = h.hole
+		hv.strokes = h.strokes
+		hv.par = h.par
+		hv.thought = h.thought
+		hv.mood = mood
+		hv.wait = w
+		holes.append(hv)
+	var club_notes: Array = []
+	var ratio: float = g.get("price_ratio", 0.0)
+	if g.get("member", false):
+		club_notes.append("A member: plays for free on dues.")
+	elif ratio <= VALUE_RATIO:
+		club_notes.append("Green fee: a bargain.")
+	elif ratio > PRICEY_RATIO:
+		club_notes.append("Green fee: steep for my budget.")
+	else:
+		club_notes.append("Green fee: fair.")
+	for note in notes:
+		club_notes.append(note)
+	return {
+		"type_name": GolferTypes.get_type(g.type).get("name", g.type),
+		"skill": g.get("skill", 0.5), "temperament": g.get("temperament", 0.5),
+		"start_mood": clampf(base, 0.0, 100.0), "holes": holes,
+		"comment": course_comment(sat, ratio), "club_notes": club_notes,
+	}
 
 
 func _finish_day(report: Dictionary, income: int, upkeep: int) -> void:

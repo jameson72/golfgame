@@ -9,6 +9,7 @@
 extends RefCounted
 
 const T = preload("res://scripts/sim/terrain.gd")
+const Opinions = preload("res://scripts/sim/opinions.gd")
 
 const START_GAP := 8.0 # seconds between golfers arriving at the first tee
 const WALK_SPEED := 5.0 # tiles per second
@@ -27,7 +28,10 @@ const WALK_COST := [1.2, 1.0, 2.5, 3.0, 0.0, 2.0, 0.4]
 
 
 ## golfers: Array of {name, rounds: [{hole, shots, thought}]}, in tee-time order.
-## Returns {actors: [{name, segs, balls, end, waits: {hole: seconds}, total_wait}], end_time}.
+## Returns {actors: [{name, gi, segs, balls, holes, reacts, end, waits: {hole: seconds}, total_wait}], end_time}.
+## gi is the golfer's index in golfers. holes: [{hole, t0, t1}], from setting off
+## for the tee to finishing the hole. reacts: [{t, text, good}], what they say
+## as each notable shot comes to rest (good: 1 pleased, -1 annoyed, 0 neither).
 ## A seg is {t0, t1, anim, a, b, face, thought}; a ball is {t0, t1, a, b, peak, lost}.
 ## speed > 1 means golfers walk faster and dawdle less (marshals on duty).
 static func build(golfers: Array, course, speed: float = 1.0) -> Dictionary:
@@ -37,15 +41,20 @@ static func build(golfers: Array, course, speed: float = 1.0) -> Dictionary:
 	# For each hole, when the previous golfer played their second shot there.
 	var hole_clear := {}
 	var k := 0
-	for g in golfers:
+	for gi in golfers.size():
+		var g: Dictionary = golfers[gi]
 		if not g.has("rounds") or g.rounds.is_empty():
 			continue
-		var actor := {"name": g.name, "segs": [], "balls": [], "waits": {}, "total_wait": 0.0}
+		var actor := {"name": g.name, "gi": gi, "segs": [], "balls": [], "holes": [], "reacts": [],
+			"waits": {}, "total_wait": 0.0}
 		var t := k * START_GAP
 		var pos: Vector2 = course.cell_center(course.holes[g.rounds[0].hole].tee) + Vector2(-1.5, 1.0)
 		for rd in g.rounds:
 			var hole: Dictionary = course.holes[rd.hole]
 			var tee: Vector2 = course.cell_center(hole.tee)
+			var hole_t0 := t
+			var par: int = course.par_of(rd.hole)
+			var strokes := 0
 			# Wait beside the tee until the golfer ahead has cleared it.
 			var free_at: float = hole_clear.get(rd.hole, 0.0)
 			if free_at > t:
@@ -54,6 +63,8 @@ static func build(golfers: Array, course, speed: float = 1.0) -> Dictionary:
 				pos = side
 				if free_at > t:
 					_seg(actor, t, free_at, "idle", pos, pos, course.cell_center(hole.cup) - pos)
+					if free_at - t >= 10.0:
+						actor.reacts.append({"t": t + (free_at - t) * 0.5, "text": "Slow group ahead...", "good": -1})
 					actor.waits[rd.hole] = free_at - t
 					actor.total_wait += free_at - t
 					t = free_at
@@ -93,6 +104,11 @@ static func build(golfers: Array, course, speed: float = 1.0) -> Dictionary:
 						# The dropped ball appears at its new spot a moment later.
 						actor.balls.append({"t0": impact + flight + 0.5, "t1": impact + flight + 0.6, "a": rest, "b": rest, "peak": 0.0, "lost": false})
 						flight += 0.6
+				strokes += 1 + int(shot.get("penalty", 0))
+				var react := Opinions.shot_reaction(shot, n, par, strokes)
+				if not react.is_empty():
+					react.t = impact + flight
+					actor.reacts.append(react)
 				t = maxf(t + frames * FRAME_TIME, impact + flight) + 0.2
 				pos = from
 				if shot.holed:
@@ -100,6 +116,7 @@ static func build(golfers: Array, course, speed: float = 1.0) -> Dictionary:
 				t = _walk(astar, actor, pos, rest, t)
 				pos = rest
 			_seg(actor, t, t + THINK_TIME / _speed, "idle", pos, pos, Vector2(1, 1), rd.get("thought", ""))
+			actor.holes.append({"hole": rd.hole, "t0": hole_t0, "t1": t})
 			t += THINK_TIME / _speed
 		actor.end = t
 		out.end_time = maxf(out.end_time, t)
@@ -192,8 +209,8 @@ static func _mowable(course, p: Vector2) -> bool:
 
 static func _staff_actor(job: String, k: int) -> Dictionary:
 	var label := "Greenskeeper" if job == "greenskeeper" else "Marshal"
-	return {"name": "%s %d" % [label, k + 1], "segs": [], "balls": [], "waits": {}, "total_wait": 0.0,
-		"look": job, "staff": job}
+	return {"name": "%s %d" % [label, k + 1], "segs": [], "balls": [], "holes": [], "reacts": [],
+		"waits": {}, "total_wait": 0.0, "look": job, "staff": job}
 
 
 static func _seg(actor: Dictionary, t0: float, t1: float, anim: String, a: Vector2, b: Vector2,
