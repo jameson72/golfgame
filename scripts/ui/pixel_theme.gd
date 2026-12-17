@@ -27,6 +27,8 @@ static func make() -> Theme:
 	th.set_stylebox("panel", "Panel", panel)
 	th.set_stylebox("embedded_border", "Window", _box(PANEL_DARK, 6, 8, 28))
 	th.set_stylebox("panel", "AcceptDialog", _box(PANEL_DARK, 6, 8, 6))
+	th.set_stylebox("panel", "PopupPanel", _box(PANEL_DARK, 6, 8, 6))
+	th.set_stylebox("panel", "PopupMenu", _box(PANEL_DARK, 6, 6, 6))
 
 	for type in ["Button", "OptionButton", "CheckBox"]:
 		var normal: StyleBox = _box(BUTTON_NORMAL, 4, 6, 3)
