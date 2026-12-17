@@ -31,7 +31,7 @@ var _last_done := -1
 func _ready() -> void:
 	visible = false
 	custom_minimum_size = Vector2(WIDTH, 0)
-	position = Vector2(8, 48)
+	position = Vector2(8, host.TOP_H + 4)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 4)

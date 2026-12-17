@@ -53,6 +53,8 @@ const SLOT_PATH := "user://slot_%d.json"
 const SIM_COUNT := 50
 ## Width of the hole box at the bottom right, and the room the scorecard needs at the bottom.
 const INFO_W := 360.0
+## Height of the wooden top bar; panels under it start just below.
+const TOP_H := 56.0
 const SCORECARD_H := 148.0
 
 var course = CourseData.new()
@@ -148,6 +150,8 @@ var sfx: Node
 ## The hole box at the bottom right: hole picker, hole stats, clock and log
 ## (hidden while playing yourself).
 var info_panel: PanelContainer
+## The pixel-art UI theme (pixel_theme.gd), given to every UI root.
+var ui_theme: Theme
 var top_bar: PanelContainer
 var ui_layer: CanvasLayer
 var music_button: Button
@@ -166,6 +170,11 @@ var sandbox_box: CheckBox
 
 func _ready() -> void:
 	rng.randomize()
+	# The pixel theme has to be set on each UI root: a theme on the window doesn't
+	# reach controls under a CanvasLayer (they'd get Godot's see-through default).
+	ui_theme = PixelTheme.make()
+	get_tree().root.theme = ui_theme
+	get_tree().node_added.connect(_theme_ui_root)
 	RenderingServer.set_default_clear_color(Color("101a14"))
 	view = CourseView.new()
 	add_child(view)
@@ -283,7 +292,6 @@ func _sync_club_ui() -> void:
 # --- UI ----------------------------------------------------------------------
 
 func _build_ui() -> void:
-	get_tree().root.theme = PixelTheme.make()
 	var layer := CanvasLayer.new()
 	ui_layer = layer
 	add_child(layer)
@@ -291,9 +299,10 @@ func _build_ui() -> void:
 	var top := PanelContainer.new()
 	top_bar = top
 	top.custom_minimum_size = Vector2(1400, 0)
+	top.theme_type_variation = "TopBar"
 	layer.add_child(top)
 	var bar := HBoxContainer.new()
-	bar.add_theme_constant_override("separation", 4)
+	bar.add_theme_constant_override("separation", 3)
 	top.add_child(bar)
 
 	# Building tools, grouped: each button opens a short list under it and shows
@@ -489,6 +498,12 @@ func _build_ui() -> void:
 	_add_icon_button(bar, preload("res://assets/ui/icon_menu.png"), "Menu: save, load, settings (Esc)", func() -> void:
 		if not busy:
 			menus.open_pause())
+	# Everything on the bar uses the tighter button style.
+	for c in bar.get_children():
+		if c is Button and c.theme_type_variation == "":
+			c.theme_type_variation = "BarButton"
+	for c in day_controls.get_children():
+		c.theme_type_variation = "BarButton"
 	_select_tool(current_tool)
 
 	# The hole box (bottom right): which hole, how it plays, the clock and the log.
@@ -548,6 +563,7 @@ func _drop_button(bar: Control, text: String, icon: Texture2D, tip: String) -> V
 	b.icon = icon
 	b.tooltip_text = tip
 	b.focus_mode = Control.FOCUS_NONE
+	b.theme_type_variation = "BarButton"
 	bar.add_child(b)
 	var pop := PopupPanel.new()
 	b.add_child(pop)
@@ -605,10 +621,19 @@ func _build_list(box: VBoxContainer) -> void:
 		grid.add_child(b)
 
 
+## Gives the pixel theme to a control or window that starts a UI tree (one whose
+## parent is a CanvasLayer or other non-Control node).
+func _theme_ui_root(n: Node) -> void:
+	if n is Control and not (n.get_parent() is Control) and (n as Control).theme == null:
+		(n as Control).theme = ui_theme
+	elif n is Window and (n as Window).theme == null:
+		(n as Window).theme = ui_theme
+
+
 ## Screen area the toolbar and the bottom row (scorecard, hole box) leave free for the course.
 func view_free() -> Rect2:
 	var vp := get_viewport_rect().size
-	return Rect2(0, 40, maxf(200.0, vp.x), maxf(200.0, vp.y - 40.0 - SCORECARD_H - 7.0))
+	return Rect2(0, TOP_H, maxf(200.0, vp.x), maxf(200.0, vp.y - TOP_H - SCORECARD_H - 7.0))
 
 
 ## Keeps the panels at the window's edges when it is resized or maximized.
@@ -618,7 +643,8 @@ func _layout() -> void:
 	top_bar.size.x = vp.x
 	info_panel.reset_size()
 	info_panel.position = Vector2(vp.x - INFO_W - 4, vp.y - info_panel.size.y - 4)
-	scorecard.position = Vector2(4, vp.y - SCORECARD_H)
+	scorecard.reset_size()
+	scorecard.position = Vector2(4, vp.y - scorecard.size.y - 4)
 	if play != null:
 		play.layout(vp)
 	if tutorial != null and tutorial.visible:
@@ -708,6 +734,7 @@ func _refresh_panels() -> void:
 		yards.append(course.hole_yards_of(h) if course.hole_ready(h) else 0)
 		pars.append(course.par_of(h) if course.hole_ready(h) else 0)
 	scorecard.refresh(yards, pars, last_scores, averages, i)
+	_layout.call_deferred()
 	objects.queue_redraw()
 
 

@@ -131,7 +131,7 @@ func sprites() -> Array:
 		var s := _current_seg(actor)
 		if s.is_empty():
 			continue
-		var feet: Vector2 = view.tile_to_screen(s.pos) + Vector2(-8, 0)
+		var feet: Vector2 = view.tile_to_screen(s.pos) + CharacterSprites.BESIDE_BALL
 		var face: Vector2 = view.tile_to_screen(s.pos + s.face) - view.tile_to_screen(s.pos)
 		var anim: String = s.anim
 		var frame: int = s.frame
@@ -147,7 +147,7 @@ func sprites() -> Array:
 
 ## A push mower just ahead of a greenskeeper, facing the way they walk.
 func _mower(pos: Vector2, face: Vector2) -> Dictionary:
-	var ahead: Vector2 = pos + face.normalized() * 0.45
+	var ahead: Vector2 = pos + face.normalized() * 0.3
 	var p: Vector2 = view.tile_to_screen(ahead)
 	var d: Vector2 = view.tile_to_screen(pos + face) - view.tile_to_screen(pos)
 	var q := 0 # se
@@ -158,8 +158,10 @@ func _mower(pos: Vector2, face: Vector2) -> Dictionary:
 	elif d.y < 0.0:
 		q = 3 # ne
 	var tex: Texture2D = MOWERS[q]
-	var top_left := p - Vector2(floorf(tex.get_width() * 0.5), tex.get_height() - 4)
-	return {"texture": tex, "rect": Rect2(top_left, tex.get_size()), "src": Rect2(Vector2.ZERO, tex.get_size()),
+	# Drawn at the characters' scale so it matches the greenskeeper pushing it.
+	var sz: Vector2 = tex.get_size() * CharacterSprites.SCALE
+	var top_left := p - Vector2(floorf(sz.x * 0.5), sz.y - 4 * CharacterSprites.SCALE)
+	return {"texture": tex, "rect": Rect2(top_left, sz), "src": Rect2(Vector2.ZERO, tex.get_size()),
 		"depth": view.depth_of(ahead)}
 
 
@@ -180,7 +182,7 @@ func _draw() -> void:
 		var s := _current_seg(actor)
 		if s.is_empty():
 			continue
-		var feet: Vector2 = view.tile_to_screen(s.pos) + Vector2(-8, 0)
+		var feet: Vector2 = view.tile_to_screen(s.pos) + CharacterSprites.BESIDE_BALL
 		if i == selected:
 			_draw_marker(feet, actor, s.thought == "")
 		var r := _reaction_at(actor)
@@ -189,7 +191,7 @@ func _draw() -> void:
 		if s.thought == "":
 			continue
 		var alpha := clampf(minf(s.age * 4.0, s.left * 3.0), 0.0, 1.0)
-		OverlayScript.draw_thought(self, feet + Vector2(0, -48), s.thought, alpha)
+		OverlayScript.draw_thought(self, feet + Vector2(0, -CharacterSprites.HEAD - 4), s.thought, alpha)
 
 
 ## The reaction a golfer is showing now, with its age, or {}.
@@ -212,13 +214,12 @@ func _draw_reaction(feet: Vector2, r: Dictionary) -> void:
 	var u: float = r.age / REACT_TIME
 	var alpha := clampf(minf(r.age * 6.0, (1.0 - u) * 4.0), 0.0, 1.0)
 	var tw := font.get_string_size(r.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
-	var centre := feet + Vector2(0, -50 - u * 10.0)
+	var centre := feet + Vector2(0, -CharacterSprites.HEAD - 6 - u * 10.0)
 	var box := Rect2(centre - Vector2(tw * 0.5 + 4, 8), Vector2(tw + 8, 13))
-	var col: Color = Color("3a8a3f") if r.good > 0 else (Color("a33b3b") if r.good < 0 else Color("55606a"))
-	col.a = alpha * 0.9
-	draw_rect(box, col)
-	draw_rect(box, Color(0, 0, 0, alpha * 0.6), false, 1.0)
-	draw_string(font, box.position + Vector2(4, 10), r.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color(1, 1, 1, alpha))
+	var col: Color = Color("9be36a") if r.good > 0 else (Color("ff9a7a") if r.good < 0 else Color("f2e8cf"))
+	col.a = alpha
+	OverlayScript.draw_plate(self, box.grow(2), alpha)
+	draw_string(font, box.position + Vector2(4, 10), r.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
 
 
 ## Marks the golfer being inspected: a ring at the feet and a mood-coloured
@@ -231,11 +232,11 @@ func _draw_marker(feet: Vector2, actor: Dictionary, show_name: bool) -> void:
 	var pts := PackedVector2Array()
 	for k in 25:
 		var a := TAU * k / 24.0
-		pts.append(feet + Vector2(cos(a) * 11.0, sin(a) * 5.5))
+		pts.append(feet + Vector2(cos(a) * 8.0, sin(a) * 4.0))
 	draw_polyline(pts, Color(0, 0, 0, 0.6), 3.0)
 	draw_polyline(pts, col, 1.5)
 	var bob := sin(time * 4.0) * 1.5
-	var tip := feet + Vector2(0, -56 + bob)
+	var tip := feet + Vector2(0, -CharacterSprites.HEAD - 10 + bob)
 	draw_colored_polygon(PackedVector2Array([tip, tip + Vector2(-5, -7), tip + Vector2(5, -7)]), col)
 	if not show_name:
 		return # a thought bubble is in the way
@@ -258,10 +259,10 @@ func pick(p: Vector2) -> int:
 		var s := _current_seg(actors[i])
 		if s.is_empty():
 			continue
-		var feet: Vector2 = view.tile_to_screen(s.pos) + Vector2(-8, 0)
-		if not Rect2(feet + Vector2(-12, -44), Vector2(24, 50)).has_point(p):
+		var feet: Vector2 = view.tile_to_screen(s.pos) + CharacterSprites.BESIDE_BALL
+		if not Rect2(feet + Vector2(-9, -CharacterSprites.HEAD - 4), Vector2(18, CharacterSprites.HEAD + 8)).has_point(p):
 			continue
-		var d := p.distance_to(feet + Vector2(0, -18))
+		var d := p.distance_to(feet + Vector2(0, -CharacterSprites.HEAD * 0.4))
 		if d < best_d:
 			best_d = d
 			best = i

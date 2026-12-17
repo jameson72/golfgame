@@ -9,6 +9,7 @@ const T = preload("res://scripts/sim/terrain.gd")
 const PlayerGolf = preload("res://scripts/sim/player_golf.gd")
 const GolferSim = preload("res://scripts/sim/golfer_sim.gd")
 const CharacterSprites = preload("res://scripts/view/character_sprites.gd")
+const OverlayScript = preload("res://scripts/view/overlay.gd")
 
 enum { OFF, AIM, POWER, TIMING, BUSY, HOLE_DONE, ROUND_DONE }
 
@@ -806,8 +807,8 @@ func _draw_callout() -> void:
 	var size := 12
 	var alpha := clampf(callout_time * 2.0, 0.0, 1.0)
 	var w := font.get_string_size(callout, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
-	var p: Vector2 = host.view.tile_to_screen(callout_at) + Vector2(-w * 0.5, -58)
-	draw_rect(Rect2(p + Vector2(-5, -13), Vector2(w + 10, 18)), Color(0.05, 0.1, 0.06, 0.75 * alpha))
+	var p: Vector2 = host.view.tile_to_screen(callout_at) + Vector2(-w * 0.5, -CharacterSprites.HEAD - 14)
+	OverlayScript.draw_plate(self, Rect2(p + Vector2(-6, -15), Vector2(w + 12, 21)), alpha)
 	var col := Color(1, 0.9, 0.4, alpha) if callout == "In the hole!" else Color(1, 1, 1, alpha)
 	draw_string(font, p, callout, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
 

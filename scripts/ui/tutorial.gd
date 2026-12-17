@@ -67,7 +67,7 @@ func _begin_step() -> void:
 
 func _place() -> void:
 	var vp := get_viewport_rect().size
-	position = Vector2((vp.x - size.x) * 0.5, 50)
+	position = Vector2((vp.x - size.x) * 0.5, host.TOP_H + 4)
 
 
 func _count(t: int) -> int:

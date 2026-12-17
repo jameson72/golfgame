@@ -12,6 +12,13 @@ const ANIMS := ["walk", "swing", "putt", "celebrate", "frustrated"]
 ## Where the feet sit inside one frame, by frame size.
 const IDLE_FEET := Vector2(24, 46) # 48x48 idles
 const FEET_BY_CELL := {80: Vector2(40, 64), 68: Vector2(34, 56)}
+## Characters are drawn at this size, so a golfer stands about half a tile tall
+## next to the course (full size read too big next to 10-yard tiles). GUESS
+const SCALE := 0.6
+## Height of a standing character on screen, for placing bubbles and name tags.
+const HEAD := 44.0 * SCALE
+## How far a golfer stands to the side of the ball.
+const BESIDE_BALL := Vector2(-5, 0)
 
 static var _cache := {}
 
@@ -59,7 +66,7 @@ static func frame(cs: Dictionary, feet: Vector2, face: Vector2, anim: String, in
 	if anim == "idle" or not cs.anims.has(anim) or cs.anims[anim][0] == null:
 		var idx := posmod(roundi(face.angle() / (PI / 4.0)), 8)
 		var tex: Texture2D = cs.idle[idx]
-		return {"texture": tex, "rect": Rect2(feet - IDLE_FEET, tex.get_size()),
+		return {"texture": tex, "rect": Rect2(feet - IDLE_FEET * SCALE, tex.get_size() * SCALE),
 			"src": Rect2(Vector2.ZERO, tex.get_size())}
 	var q := 0
 	if face.x < 0.0 and face.y >= 0.0:
@@ -74,5 +81,5 @@ static func frame(cs: Dictionary, feet: Vector2, face: Vector2, anim: String, in
 	var cell := float(stex.get_height())
 	var n := int(stex.get_width() / cell)
 	var foot: Vector2 = FEET_BY_CELL.get(int(cell), Vector2(cell * 0.5, cell * 0.82))
-	return {"texture": stex, "rect": Rect2(feet - foot, Vector2(cell, cell)),
+	return {"texture": stex, "rect": Rect2(feet - foot * SCALE, Vector2(cell, cell) * SCALE),
 		"src": Rect2(clampi(index, 0, n - 1) * cell, 0, cell, cell)}

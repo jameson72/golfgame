@@ -5,10 +5,11 @@ extends Node2D
 const BALL = preload("res://assets/objects/ball.png")
 const BALL_SHADOW = preload("res://assets/objects/ball_shadow.png")
 const CharacterSprites = preload("res://scripts/view/character_sprites.gd")
+const PixelTheme = preload("res://scripts/ui/pixel_theme.gd")
+## Small wooden plate behind labels drawn on the course.
+static var _plate: StyleBoxTexture
 const BUBBLE = preload("res://assets/ui/bubble.png")
 const BUBBLE_TAIL = preload("res://assets/ui/bubble_tail.png")
-## Feet of a 48px idle frame, used to place the thought bubble.
-const GOLFER_FEET := Vector2(24, 46)
 
 var view # course_view.gd
 var objects # objects_layer.gd, which draws the golfer sorted among trees
@@ -102,7 +103,7 @@ func _process(delta: float) -> void:
 
 ## Screen position of the golfer's feet. Drawn a little left of the ball.
 func _golfer_screen() -> Vector2:
-	return view.tile_to_screen(golfer) + Vector2(-8, 0)
+	return view.tile_to_screen(golfer) + CharacterSprites.BESIDE_BALL
 
 
 ## What the objects layer needs to draw the golfer among the trees:
@@ -163,7 +164,7 @@ func _draw_area() -> void:
 		var size := 11
 		var at: Vector2 = view.tile_to_screen(hover_label_at) + Vector2(10, -14)
 		var w := font.get_string_size(hover_label, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
-		draw_rect(Rect2(at + Vector2(-4, -font.get_ascent(size) - 2), Vector2(w + 8, font.get_height(size) + 4)), Color(0, 0, 0, 0.6))
+		draw_plate(self, Rect2(at + Vector2(-5, -font.get_ascent(size) - 3), Vector2(w + 10, font.get_height(size) + 6)))
 		draw_string(font, at, hover_label, HORIZONTAL_ALIGNMENT_LEFT, -1, size, hover_label_color)
 
 
@@ -202,7 +203,7 @@ func _draw() -> void:
 		draw_texture_rect(BALL, Rect2(lifted - bs * 0.5 - Vector2(0, 1), bs), false)
 
 	if show_golfer and thought_time > 0.0 and thought != "":
-		_draw_thought(_golfer_screen() + Vector2(0, -GOLFER_FEET.y - 2))
+		_draw_thought(_golfer_screen() + Vector2(0, -CharacterSprites.HEAD - 2))
 
 
 func _draw_thought(anchor: Vector2) -> void:
@@ -246,3 +247,11 @@ static func _wrap(font: Font, text: String, size: int, max_w: float) -> PackedSt
 	if line != "":
 		out.append(line)
 	return out
+
+
+## Draws the small wooden label plate on any canvas item.
+static func draw_plate(ci: CanvasItem, rect: Rect2, alpha: float = 1.0) -> void:
+	if _plate == null:
+		_plate = PixelTheme.small_plate()
+	_plate.modulate_color = Color(1, 1, 1, alpha)
+	ci.draw_style_box(_plate, rect)

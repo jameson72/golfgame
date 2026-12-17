@@ -373,7 +373,7 @@ func _refresh_pro() -> void:
 ## Builds the small career panel in the game's UI layer (left, under the toolbar).
 func build_panel(ui_layer: CanvasLayer) -> void:
 	panel = PanelContainer.new()
-	panel.position = Vector2(6, 46)
+	panel.position = Vector2(6, host.TOP_H + 4)
 	panel.visible = false
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	ui_layer.add_child(panel)
