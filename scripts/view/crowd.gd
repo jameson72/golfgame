@@ -182,7 +182,7 @@ func _draw() -> void:
 			continue
 		var feet: Vector2 = view.tile_to_screen(s.pos) + Vector2(-8, 0)
 		if i == selected:
-			_draw_marker(feet, actor)
+			_draw_marker(feet, actor, s.thought == "")
 		var r := _reaction_at(actor)
 		if not r.is_empty() and s.thought == "":
 			_draw_reaction(feet, r)
@@ -223,7 +223,7 @@ func _draw_reaction(feet: Vector2, r: Dictionary) -> void:
 
 ## Marks the golfer being inspected: a ring at the feet and a mood-coloured
 ## arrow with their name over the head.
-func _draw_marker(feet: Vector2, actor: Dictionary) -> void:
+func _draw_marker(feet: Vector2, actor: Dictionary, show_name: bool) -> void:
 	var col := Color(1, 1, 1)
 	var info := info_of(selected)
 	if info.has("mood"):
@@ -237,6 +237,8 @@ func _draw_marker(feet: Vector2, actor: Dictionary) -> void:
 	var bob := sin(time * 4.0) * 1.5
 	var tip := feet + Vector2(0, -56 + bob)
 	draw_colored_polygon(PackedVector2Array([tip, tip + Vector2(-5, -7), tip + Vector2(5, -7)]), col)
+	if not show_name:
+		return # a thought bubble is in the way
 	var font := ThemeDB.fallback_font
 	var name_w := font.get_string_size(actor.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
 	draw_string_outline(font, tip + Vector2(-name_w * 0.5, -10), actor.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, 3, Color(0, 0, 0, 0.8))

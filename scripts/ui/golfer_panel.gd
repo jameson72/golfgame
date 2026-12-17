@@ -172,9 +172,9 @@ func _refresh() -> void:
 		_mood_bar.queue_redraw()
 	var doing: String = info.doing
 	if info.staff == "" and info.hole >= 0:
-		var where := "Hole %d" % (info.hole + 1)
+		var where := "Hole %d" % (info.hole + 1) if info.playing else "Through %d" % info.done
 		if info.done > 0:
-			where += ", %s after %d" % [_score_text(info.score), info.done]
+			where += ", %s after %d" % [_score_text(info.score), info.done] if info.playing else ", %s" % _score_text(info.score)
 		doing = "%s. %s" % [where, doing]
 	_doing.text = doing
 	var said: String = info.thought if info.thought != "" else info.react
