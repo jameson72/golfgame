@@ -19,3 +19,6 @@ The club (money, golfers, reputation) has its own suite, run the same way with
 
 Playing the course yourself (clubs, the swing, putting physics) has its own suite too:
 `res://tests/test_player.gd`.
+
+Inspecting golfers live (moods, hole-by-hole opinions, shot reactions, clicking a
+golfer) has its own suite: `res://tests/test_golfers_live.gd`.

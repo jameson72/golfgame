@@ -9,6 +9,7 @@ const T = preload("res://scripts/sim/terrain.gd")
 const PlayerGolf = preload("res://scripts/sim/player_golf.gd")
 const GolferSim = preload("res://scripts/sim/golfer_sim.gd")
 const CharacterSprites = preload("res://scripts/view/character_sprites.gd")
+const OverlayScript = preload("res://scripts/view/overlay.gd")
 
 enum { OFF, AIM, POWER, TIMING, BUSY, HOLE_DONE, ROUND_DONE }
 
@@ -28,7 +29,23 @@ const SWEET := 0.08
 ## accurate pro (slower is easier). GUESS
 const NEEDLE_TIME_MIN := 0.55
 const NEEDLE_TIME_MAX := 0.95
-const METER_W := 236.0
+## Width of the swing bars, and of the info box in the corner.
+const METER_W := 420.0
+const HUD_W := 236.0
+## The swing meter's pixel-art pieces.
+const METER_TRACK = preload("res://assets/ui/meter_track.png")
+const FILL_GREEN = preload("res://assets/ui/meter_fill_green.png")
+const FILL_GOLD = preload("res://assets/ui/meter_fill_gold.png")
+const FILL_RED = preload("res://assets/ui/meter_fill_red.png")
+const ZONE_RED = preload("res://assets/ui/meter_zone_red.png")
+const ZONE_SWEET = preload("res://assets/ui/meter_zone_sweet.png")
+const ZONE_OK = preload("res://assets/ui/meter_zone_ok.png")
+const NEEDLE = preload("res://assets/ui/meter_needle.png")
+## Bar heights and where they sit inside the meter.
+const POWER_Y := 18.0
+const POWER_H := 24.0
+const TIMING_Y := 66.0
+const TIMING_H := 18.0
 
 var host # main.gd
 var active := false
@@ -59,6 +76,7 @@ var _read := PackedVector2Array()
 var hud: PanelContainer
 var info: RichTextLabel
 var meter: Control
+var meter_panel: PanelContainer
 var hint: Label
 ## This hole's shots so far, shown under the meter.
 var shots_label: RichTextLabel
@@ -76,37 +94,51 @@ func _ready() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	hud = PanelContainer.new()
-	# The HUD takes the side panel's place while playing.
-	hud.position = Vector2(1130, 44)
-	hud.custom_minimum_size = Vector2(266, 600)
+	# A compact swing box at the bottom right, in the hole box's place.
 	hud.visible = false
 	layer.add_child(hud)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 4)
 	hud.add_child(box)
+	var top_row := HBoxContainer.new()
+	box.add_child(top_row)
 	info = RichTextLabel.new()
 	info.bbcode_enabled = true
 	info.fit_content = true
 	info.scroll_active = false
-	info.custom_minimum_size = Vector2(METER_W + 20, 0)
-	info.add_theme_font_size_override("normal_font_size", 13)
-	info.add_theme_font_size_override("bold_font_size", 13)
-	box.add_child(info)
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.custom_minimum_size = Vector2(HUD_W - 70, 0)
+	info.add_theme_font_size_override("normal_font_size", 12)
+	info.add_theme_font_size_override("bold_font_size", 12)
+	top_row.add_child(info)
+	# Shot options live in a popup menu instead of a row of buttons.
+	var opts := MenuButton.new()
+	opts.text = "Shot..."
+	opts.flat = false
+	opts.focus_mode = Control.FOCUS_NONE
+	opts.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	opts.tooltip_text = "Change club, caddie's aim, stop playing"
+	var pm := opts.get_popup()
+	pm.add_item("Longer club  (W)", 0)
+	pm.add_item("Shorter club  (S)", 1)
+	pm.add_item("Caddie's aim  (C)", 2)
+	pm.add_separator()
+	pm.add_item("Stop playing  (Esc)", 3)
+	pm.id_pressed.connect(_on_shot_option)
+	top_row.add_child(opts)
+	# The swing bars get their own wooden box in the middle of the screen.
+	meter_panel = PanelContainer.new()
+	meter_panel.visible = false
+	meter_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(meter_panel)
 	meter = Control.new()
-	meter.custom_minimum_size = Vector2(METER_W + 20, 50)
+	meter.custom_minimum_size = Vector2(METER_W + 24, TIMING_Y + TIMING_H + 18)
+	meter.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	meter.draw.connect(_draw_meter)
-	box.add_child(meter)
-	var row := HBoxContainer.new()
-	box.add_child(row)
-	_button(row, "Longer club (W)", func() -> void: _change_club(-1))
-	_button(row, "Shorter club (S)", func() -> void: _change_club(1))
-	var row2 := HBoxContainer.new()
-	box.add_child(row2)
-	_button(row2, "Caddie's aim (C)", _caddie_aim)
-	_button(row2, "Stop playing (Esc)", quit)
+	meter_panel.add_child(meter)
 	hint = Label.new()
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.custom_minimum_size = Vector2(METER_W + 20, 0)
+	hint.custom_minimum_size = Vector2(HUD_W + 20, 0)
 	hint.add_theme_font_size_override("font_size", 11)
 	hint.modulate = Color(1, 1, 1, 0.8)
 	box.add_child(hint)
@@ -115,7 +147,7 @@ func _ready() -> void:
 	shots_label.bbcode_enabled = true
 	shots_label.scroll_following = true
 	shots_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	shots_label.custom_minimum_size = Vector2(METER_W + 20, 120)
+	shots_label.custom_minimum_size = Vector2(HUD_W + 20, 90)
 	shots_label.add_theme_font_size_override("normal_font_size", 12)
 	shots_label.add_theme_font_size_override("bold_font_size", 12)
 	box.add_child(shots_label)
@@ -136,11 +168,14 @@ func _ready() -> void:
 		host.view.rotated.connect(queue_redraw)
 
 
-## Puts the swing panel where the side panel sits (right edge, under the toolbar).
+## Puts the swing box in the bottom-right corner, where the hole box sits.
 func layout(vp: Vector2) -> void:
-	hud.position = Vector2(vp.x - host.SIDE_W, 44)
-	hud.custom_minimum_size.y = vp.y - 50.0
-	hud.size.y = vp.y - 50.0
+	hud.reset_size()
+	hud.position = Vector2(vp.x - hud.size.x - 4, vp.y - hud.size.y - 4)
+	# Swing bars: centred across the screen, just under the middle so the
+	# golfer (framed in the centre) stays in view.
+	meter_panel.reset_size()
+	meter_panel.position = Vector2(roundf((vp.x - meter_panel.size.x) * 0.5), roundf(vp.y * 0.5 + 60.0))
 
 
 func _button(parent: Control, text: String, cb: Callable) -> void:
@@ -212,7 +247,8 @@ func start(pro: Dictionary, from_first: bool = false) -> void:
 	host.last_scores.fill(null)
 	host.overlay.character = pro.character
 	hud.visible = true
-	host.side_panel.visible = false
+	meter_panel.visible = true
+	host.info_panel.visible = false
 	host._log("\n[b]You're out with %s.[/b] Click to aim, tap Space to swing." % pro.name)
 	_start_hole(0)
 
@@ -307,7 +343,8 @@ func quit() -> void:
 	if summary_dialog.visible:
 		summary_dialog.hide()
 	hud.visible = false
-	host.side_panel.visible = true
+	meter_panel.visible = false
+	host.info_panel.visible = true
 	host.busy = false
 	host.overlay.clear()
 	host.overlay.character = "golfer_a"
@@ -626,6 +663,8 @@ func _show_lines() -> void:
 
 
 func _update_hud() -> void:
+	# The box grows and shrinks with its text; keep it in the corner.
+	_relayout.call_deferred()
 	if not active:
 		return
 	var course = host.course
@@ -689,45 +728,86 @@ static func _lie_word(lie: int) -> String:
 	return T.NAMES[lie]
 
 
+func _on_shot_option(id: int) -> void:
+	match id:
+		0: _change_club(-1)
+		1: _change_club(1)
+		2: _caddie_aim()
+		3: quit()
+
+
+func _relayout() -> void:
+	if hud.visible:
+		layout(hud.get_viewport_rect().size)
+
+
 func _meter_x(v: float) -> float:
-	return 10.0 + METER_W * clampf(v / PlayerGolf.OVERSWING_MAX, 0.0, 1.0)
+	return 12.0 + METER_W * clampf(v / PlayerGolf.OVERSWING_MAX, 0.0, 1.0)
 
 
+static var _track: StyleBoxTexture
+
+
+## Bars in the game's pixel style: wooden grooves, shaded fills, a pixel needle.
 func _draw_meter() -> void:
+	if _track == null:
+		_track = StyleBoxTexture.new()
+		_track.texture = METER_TRACK
+		_track.set_texture_margin_all(4)
 	var font := ThemeDB.fallback_font
-	var x0 := 10.0
+	var x0 := 12.0
 	var full_x := _meter_x(1.0)
-	# Power bar.
-	meter.draw_rect(Rect2(x0, 4, METER_W, 14), Color(0.08, 0.12, 0.1))
-	meter.draw_rect(Rect2(full_x, 4, x0 + METER_W - full_x, 14), Color(0.45, 0.12, 0.1))
+	var ink := Color(0.13, 0.08, 0.05)
+	var text := Color(0.96, 0.92, 0.82)
+	_label(font, Vector2(x0, POWER_Y - 4), "Power", 13, text, ink)
+	# Power bar: groove, the overswing zone past full, then the fill.
+	var bar := Rect2(x0, POWER_Y, METER_W, POWER_H)
+	var inner := bar.grow(-3)
+	meter.draw_style_box(_track, bar)
+	meter.draw_texture_rect(ZONE_RED, Rect2(full_x, inner.position.y, inner.end.x - full_x, inner.size.y), false)
 	var p := power if state == POWER else (shot_power if state == TIMING or state == BUSY else 0.0)
 	if p > 0.0:
-		var col := Color(0.45, 0.85, 0.35).lerp(Color(0.95, 0.85, 0.3), clampf(p, 0.0, 1.0))
-		if p > 1.0:
-			col = Color(0.95, 0.4, 0.3)
-		meter.draw_rect(Rect2(x0, 4, _meter_x(p) - x0, 14), col)
-	meter.draw_rect(Rect2(x0, 4, METER_W, 14), Color(1, 1, 1, 0.5), false, 1.0)
+		var tex: Texture2D = FILL_GREEN if p < 0.75 else (FILL_GOLD if p <= 1.0 else FILL_RED)
+		meter.draw_texture_rect(tex, Rect2(inner.position, Vector2(maxf(0.0, _meter_x(p) - inner.position.x), inner.size.y)), false)
+	# Notches every quarter of a full swing.
+	for k in range(1, 5):
+		var nx := roundf(_meter_x(k * 0.25))
+		meter.draw_rect(Rect2(nx, inner.position.y, 1, 4), ink)
+		meter.draw_rect(Rect2(nx, inner.end.y - 4, 1, 4), ink)
 	# The power the aim needs.
 	if state == AIM or state == POWER:
-		var nx := _meter_x(minf(needed, PlayerGolf.OVERSWING_MAX))
-		meter.draw_rect(Rect2(nx - 1, 1, 2, 20), Color.WHITE)
-	meter.draw_string(font, Vector2(x0, 32), "Power", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1, 1, 1, 0.7))
-	# Timing gauge: centre band is the sweet spot.
-	var gx := x0 + 50.0
-	var gw := METER_W - 50.0
-	var gy := 24.0
-	meter.draw_rect(Rect2(gx, gy, gw, 12), Color(0.08, 0.12, 0.1))
-	var mid := gx + gw * 0.5
-	meter.draw_rect(Rect2(mid - gw * 0.5 * SWEET, gy, gw * SWEET, 12), Color(0.4, 0.9, 0.4))
-	var mis := gw * 0.5 * PlayerGolf.MISHIT_TIMING
-	meter.draw_rect(Rect2(gx, gy, gw * 0.5 - mis, 12), Color(0.45, 0.12, 0.1))
-	meter.draw_rect(Rect2(mid + mis, gy, gw * 0.5 - mis, 12), Color(0.45, 0.12, 0.1))
-	meter.draw_rect(Rect2(gx, gy, gw, 12), Color(1, 1, 1, 0.5), false, 1.0)
+		var tx := roundf(_meter_x(minf(needed, PlayerGolf.OVERSWING_MAX)))
+		_needle(tx, POWER_Y - 8, POWER_H + 10)
+	# Timing gauge: the green band in the middle is the sweet spot.
+	var gx := x0 + 70.0
+	var gw := METER_W - 140.0
+	_label(font, Vector2(x0, TIMING_Y + 14), "Timing", 13, text, ink)
+	var gauge := Rect2(gx, TIMING_Y, gw, TIMING_H)
+	var gi := gauge.grow(-3)
+	meter.draw_style_box(_track, gauge)
+	var mid := roundf(gi.get_center().x)
+	var mis := gi.size.x * 0.5 * PlayerGolf.MISHIT_TIMING
+	meter.draw_texture_rect(ZONE_OK, gi, false)
+	meter.draw_texture_rect(ZONE_RED, Rect2(gi.position, Vector2(gi.size.x * 0.5 - mis, gi.size.y)), false)
+	meter.draw_texture_rect(ZONE_RED, Rect2(mid + mis, gi.position.y, gi.end.x - mid - mis, gi.size.y), false)
+	var sw := maxf(4.0, gi.size.x * SWEET)
+	meter.draw_texture_rect(ZONE_SWEET, Rect2(mid - sw * 0.5, gi.position.y, sw, gi.size.y), false)
+	_label(font, Vector2(gx - 2, TIMING_Y + TIMING_H + 12), "left", 10, Color(text, 0.75), ink)
+	_label(font, Vector2(gx + gw - 26, TIMING_Y + TIMING_H + 12), "right", 10, Color(text, 0.75), ink)
 	if state == TIMING:
-		var x := mid + gw * 0.5 * clampf(needle, -1.0, 1.0)
-		meter.draw_rect(Rect2(x - 1, gy - 2, 3, 16), Color.WHITE)
-	meter.draw_string(font, Vector2(gx, 48), "left", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1, 1, 1, 0.5))
-	meter.draw_string(font, Vector2(gx + gw - 22, 48), "right", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1, 1, 1, 0.5))
+		var x := roundf(mid + gi.size.x * 0.5 * clampf(needle, -1.0, 1.0))
+		_needle(x, TIMING_Y - 8, TIMING_H + 10)
+
+
+func _needle(x: float, y: float, h: float) -> void:
+	# The needle keeps its pixel size; only the shaft is cut to the bar's height.
+	var tex_h := minf(h, float(NEEDLE.get_height()))
+	meter.draw_texture_rect_region(NEEDLE, Rect2(x - 6, y, 13, tex_h), Rect2(0, 0, 13, tex_h))
+
+
+func _label(font: Font, at: Vector2, t: String, size: int, col: Color, ink: Color) -> void:
+	meter.draw_string_outline(font, at, t, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 4, ink)
+	meter.draw_string(font, at, t, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
 
 
 # --- Aiming preview (world space) ------------------------------------------------
@@ -784,8 +864,8 @@ func _draw_callout() -> void:
 	var size := 12
 	var alpha := clampf(callout_time * 2.0, 0.0, 1.0)
 	var w := font.get_string_size(callout, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
-	var p: Vector2 = host.view.tile_to_screen(callout_at) + Vector2(-w * 0.5, -58)
-	draw_rect(Rect2(p + Vector2(-5, -13), Vector2(w + 10, 18)), Color(0.05, 0.1, 0.06, 0.75 * alpha))
+	var p: Vector2 = host.view.tile_to_screen(callout_at) + Vector2(-w * 0.5, -CharacterSprites.HEAD - 14)
+	OverlayScript.draw_plate(self, Rect2(p + Vector2(-6, -15), Vector2(w + 12, 21)), alpha)
 	var col := Color(1, 0.9, 0.4, alpha) if callout == "In the hole!" else Color(1, 1, 1, alpha)
 	draw_string(font, p, callout, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
 

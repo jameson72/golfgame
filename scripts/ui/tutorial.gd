@@ -12,12 +12,12 @@ var _next: Button
 var _base := {}
 
 const STEPS := [
-	"[b]1 of 5: a fairway.[/b] Pick [b]Fairway[/b] (key 2) and drag a long strip where the hole will run. Bigger brushes: - and =.",
-	"[b]2 of 5: a green.[/b] Pick [b]Green[/b] (key 3) and paint a green at the far end of the fairway.",
-	"[b]3 of 5: the tee.[/b] Pick [b]Tee[/b] (key 8) and click at the start of the fairway.",
-	"[b]4 of 5: the cup.[/b] Pick [b]Cup[/b] (key 9) and click on your green.",
+	"[b]1 of 5: a fairway.[/b] Pick [b]Fairway[/b] from [b]Terrain[/b] on the top bar (or key 2) and drag out a long rectangle where the hole will run. Shift+drag paints freehand.",
+	"[b]2 of 5: a green.[/b] Pick [b]Green[/b] from [b]Terrain[/b] (key 3) and paint a green at the far end of the fairway.",
+	"[b]3 of 5: the tee.[/b] Pick [b]Tee[/b] from [b]Hole[/b] (key 8) and click at the start of the fairway.",
+	"[b]4 of 5: the cup.[/b] Pick [b]Cup[/b] from [b]Hole[/b] (key 9) and click on your green.",
 	"[b]5 of 5: try it.[/b] Press [b]Space[/b] to watch a golfer play your hole, or [b]P[/b] to play it yourself.",
-	"[b]That's a hole![/b] Add more with [b]+[/b] in the side panel, set a fee and press [b]x1[/b] to start the clock. F1 lists every control.",
+	"[b]That's a hole![/b] Add more with [b]+[/b] in the hole box (bottom right), set a fee and press [b]x1[/b] to start the clock. F1 lists every control.",
 ]
 
 
@@ -67,7 +67,7 @@ func _begin_step() -> void:
 
 func _place() -> void:
 	var vp := get_viewport_rect().size
-	position = Vector2((vp.x - host.SIDE_W - size.x) * 0.5, 50)
+	position = Vector2((vp.x - size.x) * 0.5, host.TOP_H + 4)
 
 
 func _count(t: int) -> int:

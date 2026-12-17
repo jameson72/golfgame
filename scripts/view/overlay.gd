@@ -5,10 +5,11 @@ extends Node2D
 const BALL = preload("res://assets/objects/ball.png")
 const BALL_SHADOW = preload("res://assets/objects/ball_shadow.png")
 const CharacterSprites = preload("res://scripts/view/character_sprites.gd")
+const PixelTheme = preload("res://scripts/ui/pixel_theme.gd")
+## Small wooden plate behind labels drawn on the course.
+static var _plate: StyleBoxTexture
 const BUBBLE = preload("res://assets/ui/bubble.png")
 const BUBBLE_TAIL = preload("res://assets/ui/bubble_tail.png")
-## Feet of a 48px idle frame, used to place the thought bubble.
-const GOLFER_FEET := Vector2(24, 46)
 
 var view # course_view.gd
 var objects # objects_layer.gd, which draws the golfer sorted among trees
@@ -31,6 +32,12 @@ var splash_time := 0.0
 ## Brush preview: cells under the mouse, drawn as outlines. Empty = none.
 var hover_cells: Array = []
 var hover_color := Color(1, 1, 1, 0.6)
+## Area preview (drag a rectangle): hover_cells drawn filled with one outline
+## round the whole area, and a size / cost label beside the mouse.
+var hover_area := false
+var hover_label := ""
+var hover_label_at := Vector2.ZERO
+var hover_label_color := Color.WHITE
 var thought := ""
 var thought_time := 0.0
 
@@ -96,7 +103,7 @@ func _process(delta: float) -> void:
 
 ## Screen position of the golfer's feet. Drawn a little left of the ball.
 func _golfer_screen() -> Vector2:
-	return view.tile_to_screen(golfer) + Vector2(-8, 0)
+	return view.tile_to_screen(golfer) + CharacterSprites.BESIDE_BALL
 
 
 ## What the objects layer needs to draw the golfer among the trees:
@@ -120,13 +127,53 @@ func _golfer_changed() -> void:
 func set_hover(cells: Array, color: Color) -> void:
 	hover_cells = cells
 	hover_color = color
+	hover_area = false
+	hover_label = ""
 	queue_redraw()
+
+
+## Preview of a rectangle being dragged out: a light fill, an outline round the
+## edge, and label (e.g. "12 x 8  $960") drawn at tile point label_at.
+func set_area_hover(cells: Array, color: Color, label: String, label_at: Vector2, label_color: Color) -> void:
+	hover_cells = cells
+	hover_color = color
+	hover_area = true
+	hover_label = label
+	hover_label_at = label_at
+	hover_label_color = label_color
+	queue_redraw()
+
+
+func _draw_area() -> void:
+	var inside := {}
+	for c in hover_cells:
+		inside[c] = true
+	var fill := Color(hover_color, 0.28)
+	var sides := [[Vector2i(0, -1), Vector2(0, 0), Vector2(1, 0)], [Vector2i(1, 0), Vector2(1, 0), Vector2(1, 1)],
+		[Vector2i(0, 1), Vector2(1, 1), Vector2(0, 1)], [Vector2i(-1, 0), Vector2(0, 1), Vector2(0, 0)]]
+	for c in hover_cells:
+		var p := Vector2(c)
+		draw_colored_polygon(PackedVector2Array([
+			view.tile_to_screen(p), view.tile_to_screen(p + Vector2(1, 0)),
+			view.tile_to_screen(p + Vector2(1, 1)), view.tile_to_screen(p + Vector2(0, 1))]), fill)
+		for side in sides:
+			if not inside.has(c + side[0]):
+				draw_line(view.tile_to_screen(p + side[1]), view.tile_to_screen(p + side[2]), hover_color, 1.5)
+	if hover_label != "":
+		var font := ThemeDB.fallback_font
+		var size := 11
+		var at: Vector2 = view.tile_to_screen(hover_label_at) + Vector2(10, -14)
+		var w := font.get_string_size(hover_label, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+		draw_plate(self, Rect2(at + Vector2(-5, -font.get_ascent(size) - 3), Vector2(w + 10, font.get_height(size) + 6)))
+		draw_string(font, at, hover_label, HORIZONTAL_ALIGNMENT_LEFT, -1, size, hover_label_color)
 
 
 func _draw() -> void:
 	if view == null:
 		return
-	for c in hover_cells:
+	if hover_area:
+		_draw_area()
+	for c in (hover_cells if not hover_area else []):
 		var p := Vector2(c)
 		var pts := PackedVector2Array([
 			view.tile_to_screen(p), view.tile_to_screen(p + Vector2(1, 0)),
@@ -156,7 +203,7 @@ func _draw() -> void:
 		draw_texture_rect(BALL, Rect2(lifted - bs * 0.5 - Vector2(0, 1), bs), false)
 
 	if show_golfer and thought_time > 0.0 and thought != "":
-		_draw_thought(_golfer_screen() + Vector2(0, -GOLFER_FEET.y - 2))
+		_draw_thought(_golfer_screen() + Vector2(0, -CharacterSprites.HEAD - 2))
 
 
 func _draw_thought(anchor: Vector2) -> void:
@@ -200,3 +247,11 @@ static func _wrap(font: Font, text: String, size: int, max_w: float) -> PackedSt
 	if line != "":
 		out.append(line)
 	return out
+
+
+## Draws the small wooden label plate on any canvas item.
+static func draw_plate(ci: CanvasItem, rect: Rect2, alpha: float = 1.0) -> void:
+	if _plate == null:
+		_plate = PixelTheme.small_plate()
+	_plate.modulate_color = Color(1, 1, 1, alpha)
+	ci.draw_style_box(_plate, rect)
