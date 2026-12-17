@@ -1897,9 +1897,11 @@ func _on_pro_hole(_hole: int, strokes: int, par: int, holed: bool) -> void:
 
 
 # --- The clock -------------------------------------------------------------------
-## Crowd replay speed for x1, x2, x3 (timeline seconds per real second). A day is
-## about 250 timeline seconds, so roughly a minute, 30 s and 15 s. GUESS
-const CLOCK_SPEEDS := [0.0, 4.0, 8.0, 16.0]
+## Crowd replay speed for x1, x2, x3 (timeline seconds per real second). x1 is the
+## natural pace (golfers walk and swing at the speed the day was planned at), and
+## Jameson found the old x1 (4.0) far too fast. A day is about 250 timeline
+## seconds, so roughly 4 minutes at x1, 80 s at x2 and 30 s at x3. GUESS
+const CLOCK_SPEEDS := [0.0, 1.0, 3.0, 8.0]
 ## While you play a hole yourself the course keeps going at this speed.
 const PLAY_SPEED := 1.0
 ## Timeline seconds a closed day (no playable holes) lasts, and the least an open
